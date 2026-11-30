@@ -80,6 +80,11 @@ flowmap_color_schemes <- function() {
 #'   strings, or 3/4-element RGB(A) byte vectors (0-255).
 #'   JavaScript callbacks, such as a custom `getText`, are not supported; use
 #'   `flow_location_label_column` to change the label text.
+#' @param flow_location_labels_min_zoom Optional zoom level below which location
+#'   labels are hidden. Useful when labels crowd each other in a wide view, for
+#'   example on a phone: the labels appear once the map is zoomed in this far.
+#'   `NULL` (the default) shows labels at every zoom. Only applies when
+#'   `flow_location_labels_enabled = TRUE`.
 #' @param flow_lines_rendering_mode Controls how flow lines are rendered: `"straight"`, `"animated-straight"`, or `"curved"`.
 #' @param flow_wrap_longitude If `TRUE`, flat-map flows crossing the
 #'   antimeridian take the shorter route. Defaults to `FALSE` to preserve
@@ -125,7 +130,10 @@ flowmap_color_schemes <- function() {
 #'   Available fields are, for locations: `name`, `id`, `lat`, `lon`,
 #'   `incoming`, `outgoing`, `internal` (plus any `locations` columns); for
 #'   flows: `count`, `origin_id`, `origin_name`, `dest_id`, `dest_name` (plus
-#'   any `flows` columns).
+#'   any `flows` columns). Extra `flows` columns are available when the hovered
+#'   flow corresponds to exactly one row of `flows`; a flow summed from several
+#'   rows (a clustered flow, or a pair repeated across time steps) carries only
+#'   the built-in fields.
 #' @param popup Click popup content. Same forms as `tooltip`; defaults to
 #'   `FALSE` (disabled).
 #' @param tooltip_style Tooltip appearance. A preset string (`"light"`,
@@ -222,6 +230,7 @@ add_flowmap <- function(
   flow_locations_enabled = TRUE,
   flow_location_totals_enabled = TRUE,
   flow_location_labels_enabled = FALSE,
+  flow_location_labels_min_zoom = NULL,
   flow_lines_rendering_mode = c("straight", "animated-straight", "curved"),
   flow_line_thickness_scale = 1,
   flow_line_curviness = 1,
@@ -441,6 +450,10 @@ add_flowmap <- function(
   flow_location_label_props <- flowmap_normalize_location_label_props(
     flow_location_label_props
   )
+  flowmap_validate_nullable_numeric_scalar(
+    flow_location_labels_min_zoom,
+    "flow_location_labels_min_zoom"
+  )
   flowmap_validate_logical(flow_clustering_enabled, "flow_clustering_enabled")
   flowmap_validate_logical(flow_clustering_auto, "flow_clustering_auto")
   flowmap_validate_logical(flow_fade_enabled, "flow_fade_enabled")
@@ -539,6 +552,7 @@ add_flowmap <- function(
       locationTotalsEnabled = flow_location_totals_enabled,
       locationLabelsEnabled = flow_location_labels_enabled,
       locationLabelProps = flow_location_label_props,
+      locationLabelsMinZoom = flow_location_labels_min_zoom,
       flowLinesRenderingMode = flow_lines_rendering_mode,
       wrapLongitude = flow_wrap_longitude,
       scaleLock = list(enabled = flow_scale_lock, domains = flow_scale_domains),
@@ -686,9 +700,9 @@ set_flowmap_filter <- function(
 #' @param name The setting name to update. Supported canonical FlowMapGL
 #'   setting names are `opacity`, `colorScheme`, `darkMode`, `fadeAmount`,
 #'   `highlightColor`, `locationsEnabled`, `locationTotalsEnabled`,
-#'   `locationLabelsEnabled`, `locationLabelProps`, `locationLabelColumn`,
-#'   `scaleLock`, `scaleDomains`, `blendingMode`, `wrapLongitude`,
-#'   `flowLinesRenderingMode`,
+#'   `locationLabelsEnabled`, `locationLabelsMinZoom`, `locationLabelProps`,
+#'   `locationLabelColumn`, `scaleLock`, `scaleDomains`, `blendingMode`,
+#'   `wrapLongitude`, `flowLinesRenderingMode`,
 #'   `flowLineThicknessScale`, `flowLineCurviness`, `clusteringEnabled`,
 #'   `clusteringAuto`, `clusteringLevel`, `fadeEnabled`,
 #'   `fadeOpacityEnabled`, `adaptiveScalesEnabled`, `temporalScaleDomain`,
@@ -866,6 +880,8 @@ flowmap_setting_name_map <- c(
   overlap = "blendingMode",
   wrapLongitude = "wrapLongitude",
   wrap_longitude = "wrapLongitude",
+  locationLabelsMinZoom = "locationLabelsMinZoom",
+  location_labels_min_zoom = "locationLabelsMinZoom",
   flowLinesRenderingMode = "flowLinesRenderingMode",
   flow_lines_rendering_mode = "flowLinesRenderingMode",
   flowLineThicknessScale = "flowLineThicknessScale",
@@ -978,6 +994,10 @@ flowmap_validate_setting_value <- function(name, value) {
     scaleLock = flowmap_validate_logical_setting(value),
     scaleDomains = flowmap_normalize_scale_domains(value, arg = "value"),
     locationLabelColumn = flowmap_validate_optional_string(value, "value"),
+    locationLabelsMinZoom = flowmap_validate_nullable_numeric_scalar(
+      value,
+      "value"
+    ),
     flowLinesRenderingMode = flowmap_validate_choice(
       value,
       "value",

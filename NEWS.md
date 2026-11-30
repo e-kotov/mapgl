@@ -10,6 +10,14 @@
 
 * Experimental: `flow_projection = "globe"` draws flows with deck.gl's GlobeView on maps created with `projection = "globe"`. It cannot be combined with `before_id` or `slot`. Check the alignment with the basemap visually.
 
+* `tooltip_style()` and `popup_style()` gain `hide_after`, a number of seconds after which a tooltip or popup hides on its own (#194). A tooltip's clock restarts whenever the pointer moves, so it also clears a tooltip left behind by a tap on a touch screen. It works for layer tooltips and popups, `set_tooltip()`/`set_popup()`, compare maps and `add_flowmap()`.
+
+* Interactive legends anchored to the bottom of the map no longer shift their rows when the "Reset Filter" button appears, which made a second click land on a different row. The button's space is now kept from the start in `"bottom-left"` and `"bottom-right"` legends.
+
+* `add_flowmap()` gains `flow_location_labels_min_zoom` to hide location labels until the map is zoomed in far enough; it can also be changed with `set_flowmap_settings()`.
+
+* Flowmap tooltips and popups can now use extra columns of `locations` and `flows` by name, as documented. Extra `locations` columns were previously reachable only as `{location.column}` in a brace template, and extra `flows` columns not at all. Flow columns are available when the hovered flow corresponds to exactly one row of `flows`.
+
 * `add_source()` accepts a relative path to a GeoJSON file, such as `"data/lines.geojson"`, as well as a URL. The browser resolves the path against the page, so the file must be served alongside the saved HTML.
 
 * Flowmaps now support click-to-filter and delayed, node-only hover spotlighting by default. `flow_click_to_filter` and `flow_hover_to_spotlight` can disable the interactions; `flow_spotlight_mode` selects the spotlight appearance. The same controls can be changed with `set_flowmap_settings()` using `clickToFilter`, `hoverToSpotlight`, and `spotlightMode`. Clicking a selected location clears it without changing the configured `flow_location_filter_mode`.
@@ -28,7 +36,7 @@
 
 * Weighted donut clusters (`donut_weight`) are now sized by their weighted total, so `count_stops` should be given in the weight's units.
 
-* New `add_model()` and `add_model_layer()` draw 3D glTF/GLB models at point features on Mapbox GL maps.
+* New `add_model()` and `add_model_layer()` draw 3D glTF/GLB models at point features on Mapbox GL maps. `model_allow_density_reduction = FALSE` draws every feature where Mapbox would otherwise thin dense models.
 
 * Update Mapbox GL JS to v3.34.2.
 
