@@ -105,9 +105,11 @@ flowmap_color_schemes <- function() {
 #'   Each range includes its start and excludes its end, so selecting one
 #'   whole day needs that day and the next day. Ranges may be `Date`,
 #'   `POSIXct`, ISO 8601 strings (`"2026-11-09"`, `"2026-11-09T08:00:00Z"`),
-#'   or numbers in milliseconds since 1970-01-01 UTC. The browser reads ISO
-#'   date-times without `Z` or an offset in the viewer's local time, as it
-#'   does for string times in `flows`. Requires `flow_time_column`. Several
+#'   or numbers. Numbers are compared with numeric flow times in the same
+#'   units; with `Date`, `POSIXct` or string flow times, they are milliseconds
+#'   since 1970-01-01 UTC. The browser reads ISO date-times without `Z` or an
+#'   offset in the viewer's local time, as it does for string times in
+#'   `flows`. Requires `flow_time_column`. Several
 #'   ranges use a mapgl patch to the bundled FlowmapGL; upstream FlowmapGL
 #'   supports one range.
 #' @param flow_selected_locations Optional vector of location IDs to select.
@@ -153,7 +155,8 @@ flowmap_color_schemes <- function() {
 #'   locks to them.
 #' @param flow_scale_domains Optional fixed scale limits. A named list with
 #'   `flow_magnitude` (flow-thickness scale) and/or `location_totals`
-#'   (location-circle scale), each a numeric `c(min, max)`.
+#'   (location-circle scale), each a numeric `c(min, max)`. While locked, only
+#'   the scales named here are fixed; a scale left out keeps rescaling.
 #' @param flow_location_label_column Optional column in `locations` to use
 #'   for location labels instead of `name`. Rows with a missing or empty value
 #'   fall back to `name`, then `id`.
@@ -179,8 +182,9 @@ flowmap_color_schemes <- function() {
 #' For temporal flowmaps, `flow_temporal_scale_domain = "selected"` rescales
 #' within the selected time-control interval, while `"all"` keeps the scale
 #' comparable across the full time extent. A scale lock (`flow_scale_lock`,
-#' `flow_scale_domains`) takes precedence over both: while locked, neither
-#' setting changes the flow-thickness or location-circle scale.
+#' `flow_scale_domains`) takes precedence over both for every locked scale:
+#' with fixed domains, only the scales named in `flow_scale_domains` are
+#' locked.
 #' @export
 #'
 #' @examples
@@ -407,7 +411,8 @@ add_flowmap <- function(
   }
   flowmap_validate_logical(flow_scale_lock, "flow_scale_lock")
   flow_time_selection <- flowmap_normalize_time_selection(
-    flow_selected_time_range, "flow_selected_time_range"
+    flow_selected_time_range, "flow_selected_time_range",
+    numeric_times = flowmap_has_numeric_times(flows, flow_time_column)
   )
   if (!is.null(flow_selected_time_range) && is.null(flow_time_column)) {
     rlang::abort("`flow_selected_time_range` requires `flow_time_column`.")
@@ -630,8 +635,14 @@ set_flowmap_filter <- function(
     )
   }
   if (!is.null(selected_time_range)) {
+    numeric_times <- NA
+    for (layer in proxy$x$flowmaps) {
+      if (identical(layer$id, id) && !is.null(layer$settings$timeColumn)) {
+        numeric_times <- is.numeric(layer$data$flows$time)
+      }
+    }
     selection <- flowmap_normalize_time_selection(
-      selected_time_range, "selected_time_range"
+      selected_time_range, "selected_time_range", numeric_times = numeric_times
     )
     # Send exactly one of the two keys so the browser replaces the other.
     if (!is.null(selection$selectedTimeRange)) {
@@ -1066,7 +1077,7 @@ flowmap_parse_iso_time <- function(x) {
 }
 
 # Validate one time range and return it in the form sent to the browser.
-flowmap_normalize_time_range <- function(range, arg) {
+flowmap_normalize_time_range <- function(range, arg, numeric_times = NA) {
   if (length(range) != 2L || anyNA(range) ||
       !(is.character(range) || is.numeric(range) ||
         inherits(range, "Date") || inherits(range, "POSIXt"))) {
@@ -1098,9 +1109,10 @@ flowmap_normalize_time_range <- function(range, arg) {
     if (any(!is.finite(ordered))) {
       rlang::abort(paste0("`", arg, "` must contain finite numbers."))
     }
-    # JavaScript dates count milliseconds. Values below 1e11 ms fall before
-    # March 1973 and are most likely seconds.
-    if (all(abs(ordered) < 1e11)) {
+    # Against Date, POSIXct or string flow times, JavaScript compares numbers
+    # as milliseconds. Values below 1e11 ms fall before March 1973 and are
+    # most likely seconds. Numeric flow times may use any shared unit.
+    if (identical(numeric_times, FALSE) && all(abs(ordered) < 1e11)) {
       rlang::warn(paste0(
         "`", arg, "` numbers are read as milliseconds since 1970-01-01 UTC; ",
         "these values look like seconds. Multiply by 1000 or use `POSIXct`."
@@ -1113,10 +1125,19 @@ flowmap_normalize_time_range <- function(range, arg) {
   unname(out)
 }
 
+# TRUE/FALSE when the flow time column is known, NA otherwise.
+flowmap_has_numeric_times <- function(flows, time_column) {
+  if (is.null(time_column) || !is.data.frame(flows) ||
+      !time_column %in% names(flows)) {
+    return(NA)
+  }
+  is.numeric(flows[[time_column]])
+}
+
 # One time-range argument accepts one range or a list of ranges. One range
 # keeps FlowmapGL's `selectedTimeRange`; a list uses mapgl's patched
 # `selectedTimeRanges`. `list()` clears the time filter.
-flowmap_normalize_time_selection <- function(value, arg) {
+flowmap_normalize_time_selection <- function(value, arg, numeric_times = NA) {
   if (is.null(value)) {
     return(list(selectedTimeRange = NULL, selectedTimeRanges = NULL))
   }
@@ -1127,12 +1148,12 @@ flowmap_normalize_time_selection <- function(value, arg) {
   }
   if (!is.list(value) || inherits(value, "POSIXt")) {
     return(list(
-      selectedTimeRange = flowmap_normalize_time_range(value, arg),
+      selectedTimeRange = flowmap_normalize_time_range(value, arg, numeric_times),
       selectedTimeRanges = NULL
     ))
   }
   ranges <- lapply(seq_along(value), function(i) {
-    flowmap_normalize_time_range(value[[i]], paste0(arg, "[[", i, "]]"))
+    flowmap_normalize_time_range(value[[i]], paste0(arg, "[[", i, "]]"), numeric_times)
   })
   list(selectedTimeRange = NULL, selectedTimeRanges = ranges)
 }

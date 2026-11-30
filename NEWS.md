@@ -1,10 +1,10 @@
 # mapgl (development version)
 
-* Flowmap scale locking: `add_flowmap()` gains `flow_scale_lock` and `flow_scale_domains` (`flow_magnitude` and/or `location_totals` limits). Fixed domains lock the scales on their own; `flow_scale_lock = TRUE` without domains freezes the scales at first draw. A lock takes precedence over `flow_adaptive_scales_enabled` and `flow_temporal_scale_domain`. `set_flowmap_settings()` changes the lock with `scaleLock` and the limits with `scaleDomains`; each keeps the other.
+* Flowmap scale locking: `add_flowmap()` gains `flow_scale_lock` and `flow_scale_domains` (`flow_magnitude` and/or `location_totals` limits). Fixed domains lock the scales they name on their own (a scale left out keeps rescaling); `flow_scale_lock = TRUE` without domains freezes the scales at first draw. A lock takes precedence over `flow_adaptive_scales_enabled` and `flow_temporal_scale_domain`. `set_flowmap_settings()` changes the lock with `scaleLock` and the limits with `scaleDomains`; each keeps the other.
 
 * The new `add_flowmap_legend()` shows the live flow-thickness and location-circle scales, with an optional lock button. Locking uses the layer's fixed domains when they are set.
 
-* `flow_selected_time_range` in `add_flowmap()` and `selected_time_range` in `set_flowmap_filter()` accept a list of separate ranges as well as one range; `list()` clears the time filter. Ranges include their start and exclude their end. Strings must be ISO 8601 dates or date-times; numbers are milliseconds since 1970-01-01 UTC, with a warning when they look like seconds. A time range now requires `flow_time_column`. Separate ranges rely on a mapgl patch to the bundled FlowmapGL.
+* `flow_selected_time_range` in `add_flowmap()` and `selected_time_range` in `set_flowmap_filter()` accept a list of separate ranges as well as one range; `list()` clears the time filter. Ranges include their start and exclude their end. Strings must be ISO 8601 dates or date-times. Numbers use the units of numeric flow times; with `Date`, `POSIXct` or string flow times they are milliseconds since 1970-01-01 UTC, with a warning when they look like seconds. A time range now requires `flow_time_column`. Separate ranges rely on a mapgl patch to the bundled FlowmapGL.
 
 * `flow_location_label_column` chooses the `locations` column used for labels; `set_flowmap_settings()` can change it with `locationLabelColumn`.
 

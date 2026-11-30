@@ -144,9 +144,11 @@ two-element vectors, for example
 Each range includes its start and excludes its end, so selecting one
 whole day needs that day and the next day. Ranges may be \code{Date},
 \code{POSIXct}, ISO 8601 strings (\code{"2026-11-09"}, \code{"2026-11-09T08:00:00Z"}),
-or numbers in milliseconds since 1970-01-01 UTC. The browser reads ISO
-date-times without \code{Z} or an offset in the viewer's local time, as it
-does for string times in \code{flows}. Requires \code{flow_time_column}. Several
+or numbers. Numbers are compared with numeric flow times in the same
+units; with \code{Date}, \code{POSIXct} or string flow times, they are milliseconds
+since 1970-01-01 UTC. The browser reads ISO date-times without \code{Z} or an
+offset in the viewer's local time, as it does for string times in
+\code{flows}. Requires \code{flow_time_column}. Several
 ranges use a mapgl patch to the bundled FlowmapGL; upstream FlowmapGL
 supports one range.}
 
@@ -231,7 +233,8 @@ locks to them.}
 
 \item{flow_scale_domains}{Optional fixed scale limits. A named list with
 \code{flow_magnitude} (flow-thickness scale) and/or \code{location_totals}
-(location-circle scale), each a numeric \code{c(min, max)}.}
+(location-circle scale), each a numeric \code{c(min, max)}. While locked, only
+the scales named here are fixed; a scale left out keeps rescaling.}
 
 \item{flow_location_label_column}{Optional column in \code{locations} to use
 for location labels instead of \code{name}. Rows with a missing or empty value
@@ -264,8 +267,9 @@ the current viewport; \code{FALSE} keeps the scale tied to the broader map exten
 For temporal flowmaps, \code{flow_temporal_scale_domain = "selected"} rescales
 within the selected time-control interval, while \code{"all"} keeps the scale
 comparable across the full time extent. A scale lock (\code{flow_scale_lock},
-\code{flow_scale_domains}) takes precedence over both: while locked, neither
-setting changes the flow-thickness or location-circle scale.
+\code{flow_scale_domains}) takes precedence over both for every locked scale:
+with fixed domains, only the scales named in \code{flow_scale_domains} are
+locked.
 }
 \examples{
 # Create a flowmap centered on Montréal using the bundled datasets

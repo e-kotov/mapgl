@@ -49,6 +49,13 @@ test_that("FlowmapGL scale locks and several time ranges serialize", {
   lock <- unlocked$x$flowmaps[[1]]$settings$scaleLock
   expect_false(lock$enabled)
   expect_equal(lock$domains$flowMagnitude, c(0, 10))
+  # FlowmapGL fixes only the scales named in the domains while locked.
+  partial <- maplibre(projection = "mercator") |>
+    add_flowmap("p", locations, flows,
+                flow_scale_domains = list(flow_magnitude = c(0, 10)))
+  lock <- partial$x$flowmaps[[1]]$settings$scaleLock
+  expect_true(lock$enabled)
+  expect_identical(names(lock$domains), "flowMagnitude")
   default <- maplibre(projection = "mercator") |> add_flowmap("d", locations, flows)
   expect_false(default$x$flowmaps[[1]]$settings$scaleLock$enabled)
 })
@@ -106,6 +113,17 @@ test_that("FlowmapGL time ranges reject values the browser would misread", {
   expect_error(make(c(TRUE, FALSE)), "two elements")
   expect_error(make(data.frame(a = 1, b = 2)), "list of them")
   expect_warning(make(c(1793865600, 1793872800)), "look like seconds")
+  expect_warning(
+    set_flowmap_filter(make(NULL), "x", selected_time_range = c(1793865600, 1793872800)),
+    "look like seconds"
+  )
+  # Numeric flow times may use any unit shared with the range, such as hours.
+  hourly <- data.frame(origin = "a", dest = "b", count = 1, hour = 7)
+  expect_no_warning(
+    add_flowmap(maplibre(projection = "mercator"), "h", locations, hourly,
+                flow_time_column = "hour", flow_selected_time_range = c(6, 9)) |>
+      set_flowmap_filter("h", selected_time_range = list(c(6, 9), c(17, 19)))
+  )
   expect_error(
     add_flowmap(maplibre(projection = "mercator"), "x", locations, flows,
                 flow_selected_time_range = as.Date(c("2026-11-09", "2026-11-10"))),
