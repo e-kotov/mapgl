@@ -106,6 +106,14 @@ test_that("FlowmapGL time ranges reject values the browser would misread", {
   expect_error(make(c("01/02/2026", "03/02/2026")), "ISO 8601")
   expect_error(make(c("2026-02-30", "2026-03-01")), "ISO 8601")
   expect_error(make(c("2026-11-09T25:00", "2026-11-10")), "ISO 8601")
+  # A zone without a time, or an impossible offset or second, is an Invalid
+  # Date in browsers.
+  expect_error(make(c("2026-11-09+02:00", "2026-11-10+02:00")), "ISO 8601")
+  expect_error(make(c("2026-11-09Z", "2026-11-10Z")), "ISO 8601")
+  expect_error(make(c("2026-11-09T08:00:00+25:00", "2026-11-10T08:00:00Z")), "ISO 8601")
+  expect_error(make(c("2026-11-09T08:00:60Z", "2026-11-10T08:00:00Z")), "ISO 8601")
+  expect_error(make(structure(c(0, Inf), class = "Date")), "finite")
+  expect_error(make(as.POSIXct(c(0, Inf), origin = "1970-01-01", tz = "UTC")), "finite")
   expect_error(make(c("2026-11-09", "2026-11-09")), "start before its end")
   expect_error(make(as.Date(c("2026-11-10", "2026-11-09"))), "start before its end")
   expect_error(make(list(c("2026-11-09", "2026-11-10"), "2026-11-11")),
@@ -160,6 +168,12 @@ test_that("set_flowmap_filter switches between one range, several and none", {
                "ISO 8601")
   expect_error(set_flowmap_settings(map, "flows", "selected_time_range", list()),
                "filter state")
+  expect_error(set_flowmap_settings(map, "flows", "selected_time_ranges", list()),
+               "filter state")
+  untimed <- maplibre(projection = "mercator") |>
+    add_flowmap("u", locations, data.frame(origin = "a", dest = "b", count = 1))
+  expect_error(set_flowmap_filter(untimed, "u", selected_time_range = list()),
+               "flow_time_column")
 })
 
 test_that("set_flowmap_settings changes scale lock and domains independently", {
@@ -241,4 +255,23 @@ test_that("FlowmapGL globe is an explicit opt-in without a view ID", {
     m |> add_flowmap("flat", locations, flows),
     "cannot mix flat and globe"
   )
+
+  # A later layer must not move globe or non-accumulating flows into the
+  # interleaved overlay, which has neither GlobeView nor canvas clearing.
+  pts <- sf::st_as_sf(data.frame(lon = -74, lat = 40), coords = c("lon", "lat"), crs = 4326)
+  globe <- maplibre(projection = "globe") |>
+    add_flowmap("g", locations, flows, flow_projection = "globe", flow_blend = FALSE) |>
+    add_circle_layer(id = "pts", source = pts)
+  expect_null(globe$x$flowmaps[[1]]$beforeId)
+  overlap <- suppressWarnings(
+    maplibre(projection = "mercator") |>
+      add_flowmap("n", locations, flows, flow_overlap = "non-accumulating",
+                  flow_blend = FALSE) |>
+      add_circle_layer(id = "pts", source = pts)
+  )
+  expect_null(overlap$x$flowmaps[[1]]$beforeId)
+  plain <- maplibre(projection = "mercator") |>
+    add_flowmap("p", locations, flows, flow_blend = FALSE) |>
+    add_circle_layer(id = "pts", source = pts)
+  expect_identical(plain$x$flowmaps[[1]]$beforeId, "pts")
 })

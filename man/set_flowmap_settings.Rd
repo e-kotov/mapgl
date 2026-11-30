@@ -51,15 +51,17 @@ be \code{"straight"}, \code{"animated-straight"}, or \code{"curved"}.
 \code{temporalScaleDomain} must be \code{"selected"} or \code{"all"}.
 \code{flowEndpointsInViewportMode} must be \code{"any"} or \code{"both"}.
 \code{spotlightMode} must be \code{"spotlight"}, \code{"grayscale"}, or \code{"brighten"}.
-\code{blendingMode} takes the values of \code{flow_overlap} in \code{\link[=add_flowmap]{add_flowmap()}}
-(\code{"accumulate"} or \code{"non-accumulating"}; \code{"normal"} is accepted for
-\code{"accumulate"}). On standalone overlays, changing it also changes the
+\code{overlap} (canonical name \code{blendingMode}) takes the values of
+\code{flow_overlap} in \code{\link[=add_flowmap]{add_flowmap()}}: \code{"accumulate"} or \code{"non-accumulating"}
+(\code{"normal"} is accepted for \code{"accumulate"}). It is separate from the CSS
+\code{flow_blend}, which cannot be changed after the map is created. On standalone overlays, changing it also changes the
 canvas clear effect and CSS blend. \code{wrapLongitude} must be logical.
 \code{locationLabelProps} follows \code{flow_location_label_props}, and \code{NULL} resets
 it. \code{locationLabelColumn} must name a column in the flowmap's \code{locations}
 (checked when \code{map} is a map object), and \code{NULL} resets labels to \code{name}.
 \code{scaleLock} must be \code{TRUE} or \code{FALSE} and keeps any configured domains;
 \code{scaleDomains} follows \code{flow_scale_domains} and does not change whether the
-scale is locked. \code{NULL} clears the domains.
+scale is locked. \code{NULL} clears the domains; a locked scale then freezes at
+its current values.
 Boolean settings must be scalar \code{TRUE} or \code{FALSE}.
 }

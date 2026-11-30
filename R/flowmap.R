@@ -72,10 +72,12 @@ flowmap_color_schemes <- function() {
 #'   `background_padding` (4 numbers), `collision_enabled`, `max_width`,
 #'   `word_break`, `line_height`, `size_scale`, `text_anchor`
 #'   (`"start"`, `"middle"`, `"end"`), `alignment_baseline` (`"top"`,
-#'   `"center"`, `"bottom"`, `"baseline"`), `angle`, and `pixel_offset`
+#'   `"center"`, `"bottom"`), `angle`, and `pixel_offset`
 #'   (2 numbers). The equivalent deck.gl TextLayer names (`getSize`,
-#'   `getColor`, `fontFamily`, `collisionEnabled`, ...) are also accepted.
-#'   Colors accept CSS colors or 3/4-element RGB(A) byte vectors (0-255).
+#'   `getColor`, `fontFamily`, `getBackgroundColor`, `collisionEnabled`, ...)
+#'   are also accepted. Colors accept hex strings (`"#rgb"`, `"#rrggbb"`,
+#'   `"#rrggbbaa"`), R color names such as `"white"`, CSS `rgb()`/`rgba()`
+#'   strings, or 3/4-element RGB(A) byte vectors (0-255).
 #'   JavaScript callbacks, such as a custom `getText`, are not supported; use
 #'   `flow_location_label_column` to change the label text.
 #' @param flow_lines_rendering_mode Controls how flow lines are rendered: `"straight"`, `"animated-straight"`, or `"curved"`.
@@ -587,7 +589,11 @@ add_flowmap <- function(
   mapgl_record_flowmap_order(
     map,
     flowmap_index = length(map$x$flowmaps),
-    pending = is.null(before_id) && (is.logical(flow_blend) && !flow_blend)
+    # Globe and non-accumulating flows need the standalone canvas, so later
+    # layers must not move them into interleaved mode.
+    pending = is.null(before_id) && (is.logical(flow_blend) && !flow_blend) &&
+      identical(flow_projection, "map") &&
+      identical(flow_blending_mode, "normal")
   )
 }
 
@@ -596,16 +602,20 @@ add_flowmap <- function(
 #' Updates the filter state of a flowmap layer, including selected locations
 #' and time range.
 #'
-#' @param proxy A map proxy object.
+#' @param proxy A map proxy object created by [mapboxgl_proxy()] or
+#'   [maplibre_proxy()], or a map object created by [mapboxgl()] or
+#'   [maplibre()].
 #' @param id The ID of the flowmap layer to update.
 #' @param selected_locations Optional vector of location IDs to select.
 #' @param location_filter_mode Optional location filter mode: `"ALL"`, `"INCOMING"`, `"OUTGOING"`, or `"BETWEEN"`.
 #' @param selected_time_range Optional time filter: one two-element range, or
 #'   a list of ranges, in the forms accepted by `flow_selected_time_range` in
 #'   [add_flowmap()]. Use `list()` to clear the time filter. `NULL` (the
-#'   default) leaves the current time filter unchanged.
+#'   default) leaves the current time filter unchanged. On a map object, the
+#'   layer must have a `flow_time_column`, and number ranges that look like
+#'   seconds give the same warning as in [add_flowmap()].
 #'
-#' @return The modified map proxy.
+#' @return The modified map proxy or map object.
 #' @export
 set_flowmap_filter <- function(
   proxy,
@@ -635,11 +645,18 @@ set_flowmap_filter <- function(
     )
   }
   if (!is.null(selected_time_range)) {
+    # Map objects carry their data, so check them like add_flowmap() does.
+    # Shiny proxies have no data in R; the browser applies the filter.
     numeric_times <- NA
     for (layer in proxy$x$flowmaps) {
-      if (identical(layer$id, id) && !is.null(layer$settings$timeColumn)) {
-        numeric_times <- is.numeric(layer$data$flows$time)
+      if (!identical(layer$id, id)) next
+      if (is.null(layer$settings$timeColumn)) {
+        rlang::abort(paste0(
+          "`selected_time_range` requires flowmap `", id,
+          "` to have a `flow_time_column`."
+        ))
       }
+      numeric_times <- is.numeric(layer$data$flows$time)
     }
     selection <- flowmap_normalize_time_selection(
       selected_time_range, "selected_time_range", numeric_times = numeric_times
@@ -700,16 +717,18 @@ set_flowmap_filter <- function(
 #' `temporalScaleDomain` must be `"selected"` or `"all"`.
 #' `flowEndpointsInViewportMode` must be `"any"` or `"both"`.
 #' `spotlightMode` must be `"spotlight"`, `"grayscale"`, or `"brighten"`.
-#' `blendingMode` takes the values of `flow_overlap` in [add_flowmap()]
-#' (`"accumulate"` or `"non-accumulating"`; `"normal"` is accepted for
-#' `"accumulate"`). On standalone overlays, changing it also changes the
+#' `overlap` (canonical name `blendingMode`) takes the values of
+#' `flow_overlap` in [add_flowmap()]: `"accumulate"` or `"non-accumulating"`
+#' (`"normal"` is accepted for `"accumulate"`). It is separate from the CSS
+#' `flow_blend`, which cannot be changed after the map is created. On standalone overlays, changing it also changes the
 #' canvas clear effect and CSS blend. `wrapLongitude` must be logical.
 #' `locationLabelProps` follows `flow_location_label_props`, and `NULL` resets
 #' it. `locationLabelColumn` must name a column in the flowmap's `locations`
 #' (checked when `map` is a map object), and `NULL` resets labels to `name`.
 #' `scaleLock` must be `TRUE` or `FALSE` and keeps any configured domains;
 #' `scaleDomains` follows `flow_scale_domains` and does not change whether the
-#' scale is locked. `NULL` clears the domains.
+#' scale is locked. `NULL` clears the domains; a locked scale then freezes at
+#' its current values.
 #' Boolean settings must be scalar `TRUE` or `FALSE`.
 #' @export
 set_flowmap_settings <- function(map, id, name, value) {
@@ -883,6 +902,7 @@ flowmap_filter_setting_names <- c(
   "selectedTimeRange",
   "selected_time_range",
   "selectedTimeRanges",
+  "selected_time_ranges",
   "selectedLocations",
   "selected_locations",
   "locationFilterMode",
@@ -1048,24 +1068,26 @@ flowmap_check_label_column <- function(map, id, column) {
 # compared as UTC; both ends of a range normally share a zone. Returns NA for
 # anything else, including formats the browser would read differently.
 flowmap_parse_iso_time <- function(x) {
+  # A zone needs a time: browsers reject "2026-11-09Z" or "2026-11-09+02:00".
   pattern <- paste0(
     "^(\\d{4}-\\d{2}-\\d{2})",
-    "(?:[T ](\\d{2}:\\d{2})(?::(\\d{2}(?:\\.\\d+)?))?)?",
-    "(Z|[+-]\\d{2}:?\\d{2})?$"
+    "(?:[T ]([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d(?:\\.\\d+)?))?",
+    "(Z|[+-](?:[01]\\d|2[0-3]):?[0-5]\\d)?)?$"
   )
   parts <- regmatches(x, regexec(pattern, x, perl = TRUE))
   vapply(parts, function(p) {
     if (!length(p)) return(NA_real_)
-    clock <- if (nzchar(p[3L])) p[3L] else "00:00"
-    seconds <- if (nzchar(p[4L])) p[4L] else "00"
+    hour <- if (nzchar(p[3L])) p[3L] else "00"
+    minute <- if (nzchar(p[4L])) p[4L] else "00"
+    seconds <- if (nzchar(p[5L])) p[5L] else "00"
     time <- as.POSIXct(
-      paste0(p[2L], " ", clock, ":", seconds),
+      paste0(p[2L], " ", hour, ":", minute, ":", seconds),
       format = "%Y-%m-%d %H:%M:%OS", tz = "UTC"
     )
     value <- as.numeric(time)
     # strptime normalizes some impossible dates, such as 2026-02-30.
     if (is.na(value) || format(time, "%Y-%m-%d") != p[2L]) return(NA_real_)
-    zone <- p[5L]
+    zone <- p[6L]
     if (nzchar(zone) && zone != "Z") {
       digits <- gsub("[^0-9]", "", zone)
       offset <- as.numeric(substr(digits, 1L, 2L)) * 3600 +
@@ -1085,6 +1107,9 @@ flowmap_normalize_time_range <- function(range, arg, numeric_times = NA) {
       "`", arg, "` must be two elements (start and end): non-missing `Date`, ",
       "`POSIXct`, ISO 8601 string, or numeric (milliseconds) values."
     ))
+  }
+  if (!is.character(range) && any(!is.finite(as.numeric(range)))) {
+    rlang::abort(paste0("`", arg, "` must contain finite times."))
   }
   if (inherits(range, "Date")) {
     out <- format(range, "%Y-%m-%d")
@@ -1106,9 +1131,6 @@ flowmap_normalize_time_range <- function(range, arg, numeric_times = NA) {
   } else {
     out <- as.numeric(range)
     ordered <- out
-    if (any(!is.finite(ordered))) {
-      rlang::abort(paste0("`", arg, "` must contain finite numbers."))
-    }
     # Against Date, POSIXct or string flow times, JavaScript compares numbers
     # as milliseconds. Values below 1e11 ms fall before March 1973 and are
     # most likely seconds. Numeric flow times may use any shared unit.
@@ -1235,7 +1257,7 @@ flowmap_label_prop_names <- c(
   outline_color = "outlineColor",
   outline_width = "outlineWidth",
   background = "background",
-  background_color = "backgroundColor",
+  background_color = "getBackgroundColor",
   background_padding = "backgroundPadding",
   collision_enabled = "collisionEnabled",
   max_width = "maxWidth",
@@ -1262,12 +1284,13 @@ flowmap_normalize_location_label_props <- function(
   if (is.null(keys) || anyNA(keys) || any(!nzchar(keys)) || anyDuplicated(keys)) {
     rlang::abort(paste0("`", arg, "` must have unique non-empty names."))
   }
-  allowed <- flowmap_label_prop_names
+  # deck.gl deprecated `backgroundColor` for `getBackgroundColor`.
+  allowed <- c(flowmap_label_prop_names, backgroundColor = "getBackgroundColor")
   unknown <- setdiff(keys, c(names(allowed), allowed))
   if (length(unknown)) {
     rlang::abort(paste0(
       "Unsupported `", arg, "` field(s): ", paste(unknown, collapse = ", "),
-      ". Supported fields are ", paste(names(allowed), collapse = ", "),
+      ". Supported fields are ", paste(names(flowmap_label_prop_names), collapse = ", "),
       ". JavaScript callbacks and custom accessors are not supported."
     ))
   }
@@ -1275,7 +1298,7 @@ flowmap_normalize_location_label_props <- function(
   keys <- ifelse(keys %in% names(allowed), unname(allowed[keys]), keys)
   if (anyDuplicated(keys)) {
     rlang::abort(paste0(
-      "`", arg, "` names the same field twice (an R name and its deck.gl name)."
+      "`", arg, "` names the same field twice (with different names)."
     ))
   }
   supplied <- names(value)
@@ -1284,7 +1307,7 @@ flowmap_normalize_location_label_props <- function(
     key <- keys[[i]]
     item <- value[[key]]
     field <- paste0(arg, "$", supplied[[i]])
-    if (key %in% c("getColor", "outlineColor", "backgroundColor")) {
+    if (key %in% c("getColor", "outlineColor", "getBackgroundColor")) {
       value[[key]] <- flowmap_normalize_label_color(item, field)
     } else if (key %in% c("background", "collisionEnabled")) {
       flowmap_validate_logical(item, field)
@@ -1321,7 +1344,7 @@ flowmap_normalize_location_label_props <- function(
       choices <- switch(key,
         wordBreak = c("break-word", "break-all"),
         getTextAnchor = c("start", "middle", "end"),
-        getAlignmentBaseline = c("top", "center", "bottom", "baseline")
+        getAlignmentBaseline = c("top", "center", "bottom")
       )
       flowmap_validate_choice(item, field, choices)
     }
@@ -1329,21 +1352,42 @@ flowmap_normalize_location_label_props <- function(
   value
 }
 
+flowmap_label_color_error <- function(arg) {
+  rlang::abort(paste0(
+    "`", arg, "` must be a hex color, an R color name, a CSS rgb()/rgba() ",
+    "string, or an RGB(A) byte vector."
+  ))
+}
+
+# Parse CSS rgb()/rgba() with comma-separated 0-255 channels and an alpha
+# of 0-1 or a percentage. Returns NULL for other strings.
+flowmap_parse_css_rgb <- function(value) {
+  m <- regmatches(value, regexec(paste0(
+    "^\\s*rgba?\\(\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})",
+    "\\s*(?:,\\s*(\\d*\\.?\\d+)(%?)\\s*)?\\)\\s*$"
+  ), value, perl = TRUE))[[1L]]
+  if (!length(m)) return(NULL)
+  rgb <- as.numeric(m[2:4])
+  alpha <- if (nzchar(m[5L])) as.numeric(m[5L]) / if (nzchar(m[6L])) 100 else 1 else 1
+  if (any(rgb > 255) || alpha > 1) return(NULL)
+  as.integer(c(rgb, round(alpha * 255)))
+}
+
 flowmap_normalize_label_color <- function(value, arg) {
   if (is.character(value) && length(value) == 1L && !is.na(value)) {
+    css <- flowmap_parse_css_rgb(value)
+    if (!is.null(css)) return(css)
     rgba <- tryCatch(
       grDevices::col2rgb(value, alpha = TRUE),
       error = function(e) NULL
     )
-    if (is.null(rgba)) {
-      rlang::abort(paste0("`", arg, "` must be a CSS color or RGB(A) byte vector."))
-    }
+    if (is.null(rgba)) flowmap_label_color_error(arg)
     return(unname(as.integer(rgba[, 1L])))
   }
   if (!is.numeric(value) || !length(value) %in% c(3L, 4L) ||
       any(!is.finite(value)) || any(value < 0 | value > 255) ||
       any(value != floor(value))) {
-    rlang::abort(paste0("`", arg, "` must be a CSS color or RGB(A) byte vector."))
+    flowmap_label_color_error(arg)
   }
   unname(as.integer(if (length(value) == 3L) c(value, 255L) else value))
 }

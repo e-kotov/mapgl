@@ -1,7 +1,8 @@
 #' Add an interactive FlowmapGL legend
 #'
 #' Shows the current flow-width and location-circle scale, with an optional
-#' button to lock or unlock both scales. Legend values refresh as the flowmap
+#' button to lock or unlock the scales. With fixed `flow_scale_domains`, the
+#' lock fixes only the scales named there. Legend values refresh as the flowmap
 #' updates. Requires a flowmap already added with [add_flowmap()].
 #'
 #' @param map A map object created with [maplibre()] or [mapboxgl()].

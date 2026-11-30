@@ -211,10 +211,12 @@ labels. Supported fields: \code{size}, \code{color}, \code{font_family},
 \code{background_padding} (4 numbers), \code{collision_enabled}, \code{max_width},
 \code{word_break}, \code{line_height}, \code{size_scale}, \code{text_anchor}
 (\code{"start"}, \code{"middle"}, \code{"end"}), \code{alignment_baseline} (\code{"top"},
-\code{"center"}, \code{"bottom"}, \code{"baseline"}), \code{angle}, and \code{pixel_offset}
+\code{"center"}, \code{"bottom"}), \code{angle}, and \code{pixel_offset}
 (2 numbers). The equivalent deck.gl TextLayer names (\code{getSize},
-\code{getColor}, \code{fontFamily}, \code{collisionEnabled}, ...) are also accepted.
-Colors accept CSS colors or 3/4-element RGB(A) byte vectors (0-255).
+\code{getColor}, \code{fontFamily}, \code{getBackgroundColor}, \code{collisionEnabled}, ...)
+are also accepted. Colors accept hex strings (\code{"#rgb"}, \code{"#rrggbb"},
+\code{"#rrggbbaa"}), R color names such as \code{"white"}, CSS \code{rgb()}/\code{rgba()}
+strings, or 3/4-element RGB(A) byte vectors (0-255).
 JavaScript callbacks, such as a custom \code{getText}, are not supported; use
 \code{flow_location_label_column} to change the label text.}
 

@@ -44,7 +44,7 @@ test_that("FlowmapGL 9.5 controls serialize with safe defaults and CSS colors", 
   expect_equal(settings$locationLabelProps$getSize, 12)
   expect_equal(settings$locationLabelProps$getColor, c(255L, 0L, 51L, 255L))
   expect_equal(settings$locationLabelProps$outlineColor, c(0L, 20L, 50L, 255L))
-  expect_equal(settings$locationLabelProps$backgroundColor, c(0L, 0L, 0L, 204L))
+  expect_equal(settings$locationLabelProps$getBackgroundColor, c(0L, 0L, 0L, 204L))
   expect_equal(settings$locationLabelProps$backgroundPadding, c(2, 3, 2, 3))
   expect_false(settings$locationLabelProps$collisionEnabled)
   expect_identical(settings$locationLabelProps$fontFamily, "Arial")
@@ -77,13 +77,32 @@ test_that("FlowmapGL new controls validate and normalize dynamic settings", {
   expect_error(make(flow_location_label_props = 1), "named list")
   expect_error(make(flow_location_label_props = list(getText = "No")), "Unsupported")
   expect_error(make(flow_location_label_props = list(size = 0)), "flow_location_label_props\\$size.*positive")
-  expect_error(make(flow_location_label_props = list(color = "notacolor")), "CSS color")
+  expect_error(make(flow_location_label_props = list(color = "notacolor")), "hex color")
   expect_error(make(flow_location_label_props = list(getColor = c(256, 0, 0))), "RGB")
   expect_error(make(flow_location_label_props = list(background = "true")), "TRUE or FALSE")
   expect_error(make(flow_location_label_props = list(collision_enabled = NA)), "TRUE or FALSE")
   expect_error(make(flow_location_label_props = list(background_padding = 1)), "length 4")
   expect_error(make(flow_location_label_props = list(pixel_offset = 1)), "length 2")
   expect_error(make(flow_location_label_props = list(word_break = "bad")), "one of")
+  expect_error(make(flow_location_label_props = list(alignment_baseline = "baseline")),
+               "one of")
+  expect_error(make(flow_location_label_props = list(color = "rgb(300, 0, 0)")),
+               "rgb\\(\\)/rgba\\(\\)")
+  colors <- make(flow_location_label_props = list(
+    color = "rgba(255, 0, 0, 0.5)", outline_color = "rgb(1, 2, 3)",
+    background_color = "#00ff00"
+  ))$x$flowmaps[[1L]]$settings$locationLabelProps
+  expect_equal(colors$getColor, c(255L, 0L, 0L, 128L))
+  expect_equal(colors$outlineColor, c(1L, 2L, 3L, 255L))
+  # deck.gl deprecated backgroundColor for getBackgroundColor.
+  expect_equal(colors$getBackgroundColor, c(0L, 255L, 0L, 255L))
+  expect_null(colors$backgroundColor)
+  legacy <- make(flow_location_label_props = list(backgroundColor = "red"))
+  expect_equal(legacy$x$flowmaps[[1L]]$settings$locationLabelProps$getBackgroundColor,
+               c(255L, 0L, 0L, 255L))
+  expect_error(make(flow_location_label_props = list(background_color = "red",
+                                                     getBackgroundColor = "blue")),
+               "same field twice")
   expect_error(make(flow_location_label_props = setNames(list(1, 2), c("getSize", "getSize"))),
                "unique non-empty")
   expect_error(make(flow_location_label_props = list(size = 1, getSize = 2)),
@@ -304,5 +323,75 @@ test_that("FlowmapGL standalone blending configures canvas clearing and supports
      return m._deckCanvas.style.mixBlendMode === 'darken' &&
        p.wrapLongitude === false && p.locationLabelProps.getSize === 20 &&
        (m._deckgl.props.effects||[]).some(function(x){return x.id==='flowmap-canvas-clear';});"
+  ))
+})
+
+test_that("FlowmapGL runtime updates work with clustering, cleared domains and time zero", {
+  blank_style <- list(
+    version = 8,
+    sources = structure(list(), names = character(0)),
+    layers = list(list(
+      id = "bg", type = "background",
+      paint = list(`background-color` = "#e5e5e5")
+    ))
+  )
+  locations <- data.frame(
+    id = c("a", "b", "c"), name = c("Alpha", "Beta", "Gamma"),
+    code = c("AA", "BB", "CC"),
+    lat = c(40.75, 40.75, 40.80), lon = c(-74.01, -73.95, -73.98)
+  )
+  # Numeric hours: hour 0 must count as a time, not as a missing one.
+  flows <- data.frame(origin = c("a", "b", "a"), dest = c("b", "c", "c"),
+                      count = c(20, 5, 9), hour = c(0, 7, 12))
+  map <- maplibre(style = blank_style, center = c(-73.98, 40.77), zoom = 11) |>
+    add_flowmap(
+      "f", locations, flows,
+      flow_time_column = "hour", flow_selected_time_range = c(0, 9),
+      flow_location_labels_enabled = TRUE,
+      flow_scale_domains = list(flow_magnitude = c(0, 80)),
+      tooltip = FALSE
+    ) |>
+    add_flowmap_legend("f")
+  page <- flowmap_browser(map)
+
+  expect_true(page$wait_for(
+    "var l=m._mapglFlowmapLayers[0];
+     return l.props.clusteringEnabled === true &&
+       l.state.layersData.lineAttributes.length === 2;"
+  ))
+
+  # Clustering stores names in FlowmapGL's cluster index; a new label column
+  # must still reach the labels.
+  expect_true(page$wait_for(
+    "return m._mapglFlowmapLayers[0].state.layersData.locationLabels.indexOf('Alpha') >= 0;"
+  ))
+  page$js("return MapGLFlowmapPlugin.setSettings(m, 'f', {locationLabelColumn:'code'});")
+  expect_true(page$wait_for(
+    "var labels=m._mapglFlowmapLayers[0].state.layersData.locationLabels;
+     return labels.indexOf('AA') >= 0 && labels.indexOf('Alpha') < 0;"
+  ))
+
+  # Clearing fixed domains while locked freezes the scale at current values.
+  expect_true(page$wait_for(
+    "return m._mapglFlowmapLayers[0].state.lockedScaleDomains.flowMagnitude[1] === 80;"
+  ))
+  page$js("return MapGLFlowmapPlugin.setSettings(m, 'f', {scaleDomains:null});")
+  expect_true(page$wait_for(
+    "var l=m._mapglFlowmapLayers[0];
+     return l.props.scaleLock.enabled === true &&
+       l.state.lockedScaleDomains.flowMagnitude[1] === 20;"
+  ))
+
+  # The rendered legend button toggles the lock.
+  clicked <- page$js(
+    "var b=Array.from(document.querySelectorAll('button')).find(function(x){
+       return /lock/i.test((x.textContent||'')+(x.title||'')+(x.getAttribute('aria-label')||''));
+     });
+     if(!b)return false; b.click(); return true;"
+  )
+  expect_true(clicked)
+  expect_true(page$wait_for(
+    "return m._flowmapsConfig[0].settings.scaleLock.enabled === false &&
+       m._mapglFlowmapLayers[0].props.scaleLock.enabled === false;"
   ))
 })

@@ -32,7 +32,8 @@ The modified map object.
 }
 \description{
 Shows the current flow-width and location-circle scale, with an optional
-button to lock or unlock both scales. Legend values refresh as the flowmap
+button to lock or unlock the scales. With fixed \code{flow_scale_domains}, the
+lock fixes only the scales named there. Legend values refresh as the flowmap
 updates. Requires a flowmap already added with \code{\link[=add_flowmap]{add_flowmap()}}.
 }
 \examples{

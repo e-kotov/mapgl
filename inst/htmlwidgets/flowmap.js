@@ -1080,7 +1080,11 @@ window.MapGLFlowmapPlugin = (function () {
       previousData &&
       nextData.locations === previousData.locations &&
       nextData.flows === previousData.flows &&
-      nextData.clusterLevels === previousData.clusterLevels
+      nextData.clusterLevels === previousData.clusterLevels &&
+      // With clustering, FlowmapGL stores location names in its cluster
+      // index when it builds the data provider. A new label column needs a
+      // new provider, or the labels keep the old names.
+      nextData.labelColumn === previousData.labelColumn
     );
   }
 
@@ -1142,6 +1146,7 @@ window.MapGLFlowmapPlugin = (function () {
       data: {
         locations: locations,
         flows: flows,
+        labelColumn: settings.locationLabelColumn || null,
         ...(customClusterLevels ? { clusterLevels: customClusterLevels } : {})
       },
       dataComparator: flowmapDataComparator,
@@ -1243,7 +1248,8 @@ window.MapGLFlowmapPlugin = (function () {
 
     if (settings.timeColumn) {
       layerProps.getFlowTime = function (flow) {
-        return flow.time ? new Date(flow.time) : undefined;
+        // 0 is a valid numeric time (for example hour 0).
+        return flow.time != null && flow.time !== "" ? new Date(flow.time) : undefined;
       };
     }
 
@@ -1895,6 +1901,15 @@ window.MapGLFlowmapPlugin = (function () {
           }
           if (Object.prototype.hasOwnProperty.call(update, "scaleDomains")) {
             lock.domains = update.scaleDomains || null;
+            if (!lock.domains) {
+              // FlowmapGL keeps its last locked domains while the lock stays
+              // on. Forget them so a locked scale freezes at current values.
+              (map._mapglFlowmapLayers || []).forEach(function (layer) {
+                if (layer._mapglCanonicalId === id && layer.state) {
+                  layer.setState({lockedScaleDomains: undefined});
+                }
+              });
+            }
           }
           update.scaleLock = lock;
           delete update.scaleDomains;
