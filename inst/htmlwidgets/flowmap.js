@@ -704,14 +704,14 @@ window.MapGLFlowmapPlugin = (function () {
       const props = {
         id: "mapgl-flowmap-legend-" + id,
         placement: spec.placement || "bottom-left",
-        viewId: opts.viewId || undefined,
         sections: spec.sections || ["flowThickness", "locationCircles"],
         showLockControl: spec.showLockControl !== false,
         darkMode: Boolean(opts.darkMode),
         scaleState: map._flowmapScaleStates && map._flowmapScaleStates[id],
         style: {pointerEvents: "auto", margin: "12px", marginBottom: "44px"},
         onToggleLock: function (locked) {
-          setSettings(map, id, {scaleLock: {enabled: locked}});
+          // Only the lock state changes; configured domains stay in place.
+          setSettings(map, id, {scaleLock: locked});
         }
       };
       // Keep widget identity stable when flow layers redraw (e.g. during
@@ -736,12 +736,14 @@ window.MapGLFlowmapPlugin = (function () {
   }
 
   function ensureOverlay(map, interleaved, elId, settings) {
-    const globe = settings && settings.flowProjection === "globe";
-    const deckViews = globe ? new FlowmapGL.GlobeView({id: "maplibre"}) : undefined;
     if (typeof FlowmapGL === "undefined") {
       console.error("FlowmapGL is not loaded. Cannot add flowmap layers.");
       return null;
     }
+    // Globe flows use one GlobeView on the standalone Deck. FlowmapLayer
+    // draws into it without a view ID. R rejects globe with before_id/slot.
+    const globe = settings && settings.flowProjection === "globe";
+    const deckViews = globe ? new FlowmapGL.GlobeView({id: "maplibre"}) : undefined;
 
     if (interleaved) {
       // Interleaved mode (MapboxOverlay) for layer ordering (beforeId/slot)
@@ -775,7 +777,6 @@ window.MapGLFlowmapPlugin = (function () {
       const overlay = new FlowmapGL.MapboxOverlay({
         interleaved: true,
         layers: [],
-        ...(deckViews ? {views: deckViews} : {})
       });
 
       map.addControl(overlay);
@@ -1146,7 +1147,6 @@ window.MapGLFlowmapPlugin = (function () {
       dataComparator: flowmapDataComparator,
       beforeId: config.beforeId || undefined,
       slot: config.slot || undefined,
-      viewId: settings.viewId || undefined,
       pickable: isPickable,
       visible: config.visibility !== "none",
       opacity: settings.opacity == null ? 1 : settings.opacity,
@@ -1862,6 +1862,15 @@ window.MapGLFlowmapPlugin = (function () {
       });
   }
 
+  function locationsHaveColumn(locations, column) {
+    if (!locations) return false;
+    if (Array.isArray(locations)) {
+      return locations.length > 0 &&
+        Object.prototype.hasOwnProperty.call(locations[0], column);
+    }
+    return Object.prototype.hasOwnProperty.call(locations, column);
+  }
+
   function setSettings(map, id, settings) {
     if (!map._flowmapsConfig) {
       return false;
@@ -1872,7 +1881,31 @@ window.MapGLFlowmapPlugin = (function () {
         if (!config.settings) {
           config.settings = {};
         }
-        Object.assign(config.settings, settings);
+        const update = Object.assign({}, settings);
+        // R exposes the lock state and its domains as separate settings;
+        // FlowmapGL takes one scaleLock object. Changing one keeps the other.
+        if (typeof update.scaleLock === "boolean" ||
+            Object.prototype.hasOwnProperty.call(update, "scaleDomains")) {
+          const lock = Object.assign(
+            {enabled: false, domains: null},
+            config.settings.scaleLock
+          );
+          if (typeof update.scaleLock === "boolean") {
+            lock.enabled = update.scaleLock;
+          }
+          if (Object.prototype.hasOwnProperty.call(update, "scaleDomains")) {
+            lock.domains = update.scaleDomains || null;
+          }
+          update.scaleLock = lock;
+          delete update.scaleDomains;
+        }
+        if (update.locationLabelColumn &&
+            !locationsHaveColumn(config.data && config.data.locations,
+                                 update.locationLabelColumn)) {
+          console.warn("mapgl flowmap '" + id + "': locations have no column '" +
+            update.locationLabelColumn + "'; labels use the name column.");
+        }
+        Object.assign(config.settings, update);
         if (settings.hoverToSpotlight === false) {
           if (map._flowmapHoverTimers && map._flowmapHoverTimers[id]) {
             clearTimeout(map._flowmapHoverTimers[id]);

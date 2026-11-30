@@ -1,4 +1,4 @@
-test_that("FlowmapGL scale locks and disjoint time intervals serialize", {
+test_that("FlowmapGL scale locks and several time ranges serialize", {
   locations <- data.frame(
     id = c("a", "b"), lat = c(0, 0), lon = c(179, -179),
     name = c("A", "B"), label = c("Station A", "Station B")
@@ -11,24 +11,26 @@ test_that("FlowmapGL scale locks and disjoint time intervals serialize", {
     add_flowmap(
       id = "commutes", locations = locations, flows = flows,
       flow_time_column = "time",
-      flow_selected_time_ranges = list(
+      flow_selected_time_range = list(
         c("2026-11-09", "2026-11-10"),
         c("2026-11-16", "2026-11-17")
       ),
-      flow_scale_lock = TRUE,
-      flow_scale_domains = list(flowMagnitude = c(0, 100), locationTotals = c(0, 50)),
+      flow_scale_domains = list(flow_magnitude = c(0, 100), location_totals = c(0, 50)),
       flow_location_label_column = "label"
     ) |>
-    add_flowmap_legend("commutes", sections = "flowThickness", placement = "top-left")
+    add_flowmap_legend("commutes", sections = "flow_thickness", position = "top-left")
 
   opts <- map$x$flowmaps[[1]]$settings
+  # Fixed domains lock the scale without a separate `flow_scale_lock = TRUE`.
   expect_true(opts$scaleLock$enabled)
   expect_equal(opts$scaleLock$domains$flowMagnitude, c(0, 100))
   expect_equal(opts$scaleLock$domains$locationTotals, c(0, 50))
   expect_equal(opts$selectedTimeRanges[[1]], c("2026-11-09", "2026-11-10"))
-  expect_equal(length(opts$selectedTimeRanges), 2)
+  expect_length(opts$selectedTimeRanges, 2)
+  expect_null(opts$selectedTimeRange)
   expect_equal(opts$locationLabelColumn, "label")
   expect_identical(opts$flowProjection, "map")
+  expect_null(opts$viewId)
   expect_length(map$x$flowmapLegends, 1)
   expect_identical(map$x$flowmapLegends[[1]]$id, "commutes")
   expect_identical(map$x$flowmapLegends[[1]]$placement, "top-left")
@@ -36,19 +38,89 @@ test_that("FlowmapGL scale locks and disjoint time intervals serialize", {
   expect_true(map$x$flowmapLegends[[1]]$showLockControl)
 
   # Updating a legend for the same layer replaces, rather than duplicates, it.
-  map <- add_flowmap_legend(map, "commutes", placement = "bottom-right")
+  map <- add_flowmap_legend(map, "commutes", position = "bottom-right")
   expect_length(map$x$flowmapLegends, 1)
   expect_identical(map$x$flowmapLegends[[1]]$placement, "bottom-right")
+
+  # Domains can be kept ready for the legend lock button without locking.
+  unlocked <- maplibre(projection = "mercator") |>
+    add_flowmap("u", locations, flows, flow_scale_lock = FALSE,
+                flow_scale_domains = list(flow_magnitude = c(0, 10)))
+  lock <- unlocked$x$flowmaps[[1]]$settings$scaleLock
+  expect_false(lock$enabled)
+  expect_equal(lock$domains$flowMagnitude, c(0, 10))
+  default <- maplibre(projection = "mercator") |> add_flowmap("d", locations, flows)
+  expect_false(default$x$flowmaps[[1]]$settings$scaleLock$enabled)
 })
 
-test_that("FlowmapGL time range proxy API can switch between one and many windows", {
+test_that("FlowmapGL time ranges accept ISO date-times and normalize R times", {
+  locations <- data.frame(id = c("a", "b"), lat = c(0, 1), lon = c(0, 1))
+  flows <- data.frame(origin = "a", dest = "b", count = 1,
+                      time = "2026-11-09T08:30:00Z")
+  make <- function(range) {
+    add_flowmap(maplibre(projection = "mercator"), "x", locations, flows,
+                flow_time_column = "time", flow_selected_time_range = range)$
+      x$flowmaps[[1]]$settings
+  }
+  # Ranges within one day were rejected before the parser read the time.
+  same_day <- c("2026-11-09T08:00:00Z", "2026-11-09T10:00:00Z")
+  expect_identical(make(same_day)$selectedTimeRange, same_day)
+  expect_identical(make(list(same_day))$selectedTimeRanges[[1]], same_day)
+  expect_identical(
+    make(c("2026-11-09 08:00", "2026-11-09T08:00:30.5+00:00"))$selectedTimeRange,
+    c("2026-11-09 08:00", "2026-11-09T08:00:30.5+00:00")
+  )
+  # +02:00 is two hours earlier in UTC than the same clock time in Z.
+  expect_error(make(c("2026-11-09T09:00:00+02:00", "2026-11-09T08:00:00Z")), NA)
+  expect_error(make(c("2026-11-09T08:00:00Z", "2026-11-09T09:00:00+02:00")),
+               "start before its end")
+
+  posix <- as.POSIXct(c("2026-11-09 08:00", "2026-11-09 10:00"), tz = "Europe/Berlin")
+  expect_identical(make(posix)$selectedTimeRange,
+                   c("2026-11-09T07:00:00Z", "2026-11-09T09:00:00Z"))
+  expect_identical(make(as.POSIXlt(posix))$selectedTimeRange,
+                   c("2026-11-09T07:00:00Z", "2026-11-09T09:00:00Z"))
+  expect_identical(make(posix + 0.25)$selectedTimeRange,
+                   c("2026-11-09T07:00:00.250Z", "2026-11-09T09:00:00.250Z"))
+  expect_identical(make(as.Date(c("2026-11-09", "2026-11-10")))$selectedTimeRange,
+                   c("2026-11-09", "2026-11-10"))
+  ms <- c(1793865600000, 1793872800000)
+  expect_equal(make(ms)$selectedTimeRange, ms)
+})
+
+test_that("FlowmapGL time ranges reject values the browser would misread", {
+  locations <- data.frame(id = c("a", "b"), lat = c(0, 1), lon = c(0, 1))
+  flows <- data.frame(origin = "a", dest = "b", count = 1,
+                      time = as.Date("2026-11-09"))
+  make <- function(range) {
+    add_flowmap(maplibre(projection = "mercator"), "x", locations, flows,
+                flow_time_column = "time", flow_selected_time_range = range)
+  }
+  expect_error(make(c("01/02/2026", "03/02/2026")), "ISO 8601")
+  expect_error(make(c("2026-02-30", "2026-03-01")), "ISO 8601")
+  expect_error(make(c("2026-11-09T25:00", "2026-11-10")), "ISO 8601")
+  expect_error(make(c("2026-11-09", "2026-11-09")), "start before its end")
+  expect_error(make(as.Date(c("2026-11-10", "2026-11-09"))), "start before its end")
+  expect_error(make(list(c("2026-11-09", "2026-11-10"), "2026-11-11")),
+               "flow_selected_time_range\\[\\[2\\]\\]")
+  expect_error(make(c(TRUE, FALSE)), "two elements")
+  expect_error(make(data.frame(a = 1, b = 2)), "list of them")
+  expect_warning(make(c(1793865600, 1793872800)), "look like seconds")
+  expect_error(
+    add_flowmap(maplibre(projection = "mercator"), "x", locations, flows,
+                flow_selected_time_range = as.Date(c("2026-11-09", "2026-11-10"))),
+    "requires `flow_time_column`"
+  )
+})
+
+test_that("set_flowmap_filter switches between one range, several and none", {
   locations <- data.frame(id = c("a", "b"), lat = c(0, 1), lon = c(0, 1))
   flows <- data.frame(origin = "a", dest = "b", count = 10,
                       day = as.Date("2026-11-09"))
   map <- maplibre(projection = "mercator") |>
     add_flowmap("flows", locations, flows, flow_time_column = "day")
 
-  map <- set_flowmap_filter(map, "flows", selected_time_ranges = list(
+  map <- set_flowmap_filter(map, "flows", selected_time_range = list(
     as.Date(c("2026-11-09", "2026-11-10")),
     as.Date(c("2026-11-16", "2026-11-17"))
   ))
@@ -61,17 +133,54 @@ test_that("FlowmapGL time range proxy API can switch between one and many window
                             selected_time_range = as.Date(c("2026-11-10", "2026-11-12")))
   opts <- map$x$flowmaps[[1]]$settings
   expect_null(opts[["selectedTimeRanges", exact = TRUE]])
-  expect_equal(opts$selectedTimeRange, as.Date(c("2026-11-10", "2026-11-12")))
-  map <- set_flowmap_filter(map, "flows", selected_time_ranges = list())
+  expect_equal(opts$selectedTimeRange, c("2026-11-10", "2026-11-12"))
+
+  map <- set_flowmap_filter(map, "flows", selected_time_range = list())
   expect_length(map$x$flowmaps[[1]]$settings$selectedTimeRanges, 0)
   expect_null(map$x$flowmaps[[1]]$settings[["selectedTimeRange", exact = TRUE]])
-
-  map <- set_flowmap_settings(map, "flows", "scale_lock", TRUE) |>
-    set_flowmap_settings("flows", "location_label_column", "name")
-  expect_true(map$x$flowmaps[[1]]$settings$scaleLock$enabled)
-  expect_identical(map$x$flowmaps[[1]]$settings$locationLabelColumn, "name")
-  expect_error(set_flowmap_settings(map, "flows", "selected_time_ranges", list()),
+  expect_error(set_flowmap_filter(map, "flows", selected_time_range = c("x", "y")),
+               "ISO 8601")
+  expect_error(set_flowmap_settings(map, "flows", "selected_time_range", list()),
                "filter state")
+})
+
+test_that("set_flowmap_settings changes scale lock and domains independently", {
+  locations <- data.frame(id = c("a", "b"), lat = c(0, 1), lon = c(0, 1),
+                          name = c("A", "B"), code = c("AA", "BB"))
+  flows <- data.frame(origin = "a", dest = "b", count = 10)
+  map <- maplibre(projection = "mercator") |>
+    add_flowmap("flows", locations, flows,
+                flow_scale_domains = list(flow_magnitude = c(0, 20)))
+
+  map <- set_flowmap_settings(map, "flows", "scale_lock", FALSE)
+  lock <- map$x$flowmaps[[1]]$settings$scaleLock
+  expect_false(lock$enabled)
+  expect_equal(lock$domains$flowMagnitude, c(0, 20))
+
+  map <- set_flowmap_settings(map, "flows", "scaleDomains",
+                              list(location_totals = c(0, 5)))
+  lock <- map$x$flowmaps[[1]]$settings$scaleLock
+  expect_false(lock$enabled)
+  expect_equal(lock$domains, list(locationTotals = c(0, 5)))
+
+  map <- set_flowmap_settings(map, "flows", "scaleLock", TRUE) |>
+    set_flowmap_settings("flows", "scale_domains", NULL)
+  lock <- map$x$flowmaps[[1]]$settings$scaleLock
+  expect_true(lock$enabled)
+  expect_null(lock$domains)
+  expect_true("domains" %in% names(lock))
+
+  expect_error(set_flowmap_settings(map, "flows", "scaleLock",
+                                    list(enabled = TRUE)), "TRUE or FALSE")
+  expect_error(set_flowmap_settings(map, "flows", "scaleDomains",
+                                    list(flowMagnitude = c(0, 1))), "flow_magnitude")
+
+  map <- set_flowmap_settings(map, "flows", "location_label_column", "code")
+  expect_identical(map$x$flowmaps[[1]]$settings$locationLabelColumn, "code")
+  expect_error(set_flowmap_settings(map, "flows", "locationLabelColumn", "nope"),
+               "column in the `locations`")
+  map <- set_flowmap_settings(map, "flows", "locationLabelColumn", NULL)
+  expect_null(map$x$flowmaps[[1]]$settings$locationLabelColumn)
 })
 
 test_that("FlowmapGL extended options fail on invalid configurations", {
@@ -81,37 +190,37 @@ test_that("FlowmapGL extended options fail on invalid configurations", {
   make <- function(...) add_flowmap(maplibre(projection = "mercator"), "x",
                                      locations, flows, flow_time_column = "time", ...)
   expect_error(make(flow_scale_lock = "true"), "flow_scale_lock")
-  expect_error(make(flow_scale_domains = list(flowMagnitude = c(1, 5))), "requires")
-  expect_error(make(flow_scale_lock = TRUE,
-                    flow_scale_domains = list(flowMagnitude = c(5, 1))), "min, max")
-  expect_error(make(flow_scale_lock = TRUE, flow_scale_domains = list(bogus = c(0, 1))),
-               "named list")
-  expect_error(make(flow_selected_time_ranges = c("2026-11-09", "2026-11-10")),
-               "list")
-  expect_error(make(flow_selected_time_ranges = list(c("2026-11-10", "2026-11-09"))),
-               "start before end")
-  expect_error(make(flow_selected_time_ranges = list(c("invalid", "dates"))),
-               "start before end")
-  expect_error(make(flow_selected_time_ranges = list(c("2026-11-09", "2026-11-10")),
-                    flow_selected_time_range = c("2026-11-09", "2026-11-10")),
-               "only one")
+  expect_error(make(flow_scale_domains = list(flow_magnitude = c(5, 1))), "c\\(min, max\\)")
+  expect_error(make(flow_scale_domains = list(bogus = c(0, 1))), "flow_magnitude")
+  expect_error(make(flow_scale_domains = list(flowMagnitude = c(0, 1))), "flow_magnitude")
   expect_error(make(flow_location_label_column = "missing"), "column")
   expect_error(make(flow_projection = "globe"), "requires a map")
-  expect_error(make(flow_view_id = ""), "flow_view_id")
+  expect_error(make(flow_view_id = "maplibre"), "unused argument")
+  expect_error(make(flow_selected_time_ranges = list()), "unused argument")
 
   map <- make()
   expect_error(add_flowmap_legend(map, "absent"), "already added")
-  expect_error(add_flowmap_legend(map, "x", sections = "invalid"), "sections")
+  expect_error(add_flowmap_legend(map, "x", sections = "flowThickness"), "flow_thickness")
+  expect_error(add_flowmap_legend(map, "x", position = "middle"), "should be one of")
   expect_error(add_flowmap_legend(map, "x", show_lock_control = "false"), "TRUE or FALSE")
 })
 
-test_that("FlowmapGL globe and view binding are explicit opt-ins", {
+test_that("FlowmapGL globe is an explicit opt-in without a view ID", {
   locations <- data.frame(id = c("a", "b"), lat = c(40, 41), lon = c(-74, -73))
   flows <- data.frame(origin = "a", dest = "b", count = 3)
   m <- maplibre(projection = "globe") |>
-    add_flowmap("global", locations, flows, flow_projection = "globe",
-                flow_view_id = "maplibre")
+    add_flowmap("global", locations, flows, flow_projection = "globe")
   opts <- m$x$flowmaps[[1]]$settings
   expect_identical(opts$flowProjection, "globe")
-  expect_identical(opts$viewId, "maplibre")
+  expect_null(opts$viewId)
+  expect_error(
+    maplibre(projection = "globe") |>
+      add_flowmap("global", locations, flows, flow_projection = "globe",
+                  before_id = "water"),
+    "cannot be combined"
+  )
+  expect_error(
+    m |> add_flowmap("flat", locations, flows),
+    "cannot mix flat and globe"
+  )
 })

@@ -7,8 +7,8 @@
 add_flowmap_legend(
   map,
   id,
-  placement = c("bottom-left", "bottom-right", "top-left", "top-right"),
-  sections = c("flowThickness", "locationCircles"),
+  position = c("bottom-left", "bottom-right", "top-left", "top-right"),
+  sections = c("flow_thickness", "location_circles"),
   show_lock_control = TRUE
 )
 }
@@ -17,13 +17,15 @@ add_flowmap_legend(
 
 \item{id}{ID of an existing flowmap layer (not the legend's ID).}
 
-\item{placement}{One of \code{"top-left"}, \code{"top-right"},
-\code{"bottom-left"}, \code{"bottom-right"}.}
+\item{position}{One of \code{"bottom-left"} (the default), \code{"bottom-right"},
+\code{"top-left"}, or \code{"top-right"}.}
 
-\item{sections}{Which sections to show: \code{"flowThickness"} and/or
-\code{"locationCircles"}.}
+\item{sections}{Which sections to show: \code{"flow_thickness"} and/or
+\code{"location_circles"}.}
 
-\item{show_lock_control}{Whether to show the button for locking the scales.}
+\item{show_lock_control}{Whether to show the button for locking the scales.
+Locking uses the layer's \code{flow_scale_domains} when they are set, and
+otherwise freezes the scales at their current values.}
 }
 \value{
 The modified map object.

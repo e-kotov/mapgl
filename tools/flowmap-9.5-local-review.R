@@ -28,27 +28,26 @@ flat_map <- maplibre(
   add_flowmap(
     id = "flights", locations = locations, flows = flows,
     flow_time_column = "time",
-    flow_selected_time_ranges = list(
+    flow_selected_time_range = list(
       c("2026-11-09", "2026-11-10"),
       c("2026-11-16", "2026-11-17")
     ),
     flow_temporal_scale_domain = "all",
-    flow_scale_lock = TRUE,
-    flow_scale_domains = list(flowMagnitude = c(0, 25), locationTotals = c(0, 50)),
+    flow_scale_domains = list(flow_magnitude = c(0, 25), location_totals = c(0, 50)),
     flow_wrap_longitude = TRUE,
     flow_lines_rendering_mode = "curved",
-    flow_blending_mode = "non-accumulating",
+    flow_overlap = "non-accumulating",
     flow_location_labels_enabled = TRUE,
     flow_location_label_column = "label",
     flow_location_label_props = list(
-      getSize = 14,
-      getColor = "#ffffff",
-      outlineWidth = 2,
-      outlineColor = "#222222",
-      collisionEnabled = TRUE
+      size = 14,
+      color = "#ffffff",
+      outline_width = 2,
+      outline_color = "#222222",
+      collision_enabled = TRUE
     )
   ) |>
-  add_flowmap_legend("flights", placement = "bottom-left")
+  add_flowmap_legend("flights", position = "bottom-left")
 
 # Experimental: GlobeView alignment can vary across MapLibre/Mapbox versions.
 # Compare circles/paths against the globe basemap at different zoom levels.
@@ -64,7 +63,7 @@ globe_map <- maplibre(
     flow_location_label_column = "label",
     flow_blend = FALSE
   ) |>
-  add_flowmap_legend("globe-flights", placement = "top-left")
+  add_flowmap_legend("globe-flights", position = "top-left")
 
 print(flat_map)
 # In interactive R: print(globe_map)

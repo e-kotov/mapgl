@@ -698,7 +698,7 @@ test_that("set_flowmap_filter validates its arguments", {
       "flows",
       selected_time_range = c("a", "b")
     ),
-    "Date.*POSIXct.*numeric|numeric"
+    "ISO 8601"
   )
 })
 

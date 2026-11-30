@@ -25,15 +25,16 @@ test_that("FlowmapGL 9.5 controls serialize with safe defaults and CSS colors", 
   map <- maplibre() |>
     add_flowmap(
       "international", locations, flows,
-      flow_blending_mode = "non-accumulating",
+      flow_overlap = "non-accumulating",
       flow_wrap_longitude = TRUE,
       flow_location_labels_enabled = TRUE,
       flow_location_label_props = list(
-        getSize = 12, getColor = "#ff0033",
-        outlineColor = c(0, 20, 50), outlineWidth = 2,
-        background = TRUE, backgroundColor = "#000000cc",
-        backgroundPadding = c(2, 3, 2, 3),
-        collisionEnabled = FALSE, fontFamily = "Arial"
+        size = 12, color = "#ff0033",
+        outline_color = c(0, 20, 50), outline_width = 2,
+        background = TRUE, background_color = "#000000cc",
+        background_padding = c(2, 3, 2, 3),
+        collision_enabled = FALSE, font_family = "Arial",
+        text_anchor = "start", pixel_offset = c(4, 0)
       )
     )
   settings <- map$x$flowmaps[[1L]]$settings
@@ -46,6 +47,15 @@ test_that("FlowmapGL 9.5 controls serialize with safe defaults and CSS colors", 
   expect_equal(settings$locationLabelProps$backgroundColor, c(0L, 0L, 0L, 204L))
   expect_equal(settings$locationLabelProps$backgroundPadding, c(2, 3, 2, 3))
   expect_false(settings$locationLabelProps$collisionEnabled)
+  expect_identical(settings$locationLabelProps$fontFamily, "Arial")
+  expect_identical(settings$locationLabelProps$getTextAnchor, "start")
+  expect_equal(settings$locationLabelProps$getPixelOffset, c(4, 0))
+  expect_null(settings$locationLabelProps$size)
+  # deck.gl TextLayer names remain accepted.
+  deck_names <- maplibre() |>
+    add_flowmap("deck", locations, flows,
+                flow_location_label_props = list(getSize = 9, getColor = "red"))
+  expect_equal(deck_names$x$flowmaps[[1L]]$settings$locationLabelProps$getSize, 9)
   deps <- stats::setNames(map$dependencies, vapply(
     map$dependencies, function(x) x$name, character(1)
   ))
@@ -62,31 +72,39 @@ test_that("FlowmapGL new controls validate and normalize dynamic settings", {
   flows <- data.frame(origin = "a", dest = "b", count = 3)
   make <- function(...) add_flowmap(maplibre(), "a", locations, flows, ...)
   expect_error(make(flow_wrap_longitude = "true"), "flow_wrap_longitude")
-  expect_error(make(flow_blending_mode = "screen"), "should be one of")
+  expect_error(make(flow_overlap = "screen"), "should be one of")
+  expect_error(make(flow_blending_mode = "normal"), "unused argument")
   expect_error(make(flow_location_label_props = 1), "named list")
   expect_error(make(flow_location_label_props = list(getText = "No")), "Unsupported")
-  expect_error(make(flow_location_label_props = list(getSize = 0)), "positive")
-  expect_error(make(flow_location_label_props = list(getColor = "notacolor")), "CSS color")
+  expect_error(make(flow_location_label_props = list(size = 0)), "flow_location_label_props\\$size.*positive")
+  expect_error(make(flow_location_label_props = list(color = "notacolor")), "CSS color")
   expect_error(make(flow_location_label_props = list(getColor = c(256, 0, 0))), "RGB")
   expect_error(make(flow_location_label_props = list(background = "true")), "TRUE or FALSE")
-  expect_error(make(flow_location_label_props = list(collisionEnabled = NA)), "TRUE or FALSE")
-  expect_error(make(flow_location_label_props = list(backgroundPadding = 1)), "length 4")
-  expect_error(make(flow_location_label_props = list(getPixelOffset = 1)), "length 2")
-  expect_error(make(flow_location_label_props = list(wordBreak = "bad")), "one of")
+  expect_error(make(flow_location_label_props = list(collision_enabled = NA)), "TRUE or FALSE")
+  expect_error(make(flow_location_label_props = list(background_padding = 1)), "length 4")
+  expect_error(make(flow_location_label_props = list(pixel_offset = 1)), "length 2")
+  expect_error(make(flow_location_label_props = list(word_break = "bad")), "one of")
   expect_error(make(flow_location_label_props = setNames(list(1, 2), c("getSize", "getSize"))),
                "unique non-empty")
-  expect_warning(make(flow_blending_mode = "non-accumulating", flow_blend = FALSE),
+  expect_error(make(flow_location_label_props = list(size = 1, getSize = 2)),
+               "same field twice")
+  expect_warning(make(flow_overlap = "non-accumulating", flow_blend = FALSE),
                  "overridden")
 
   map <- make() |>
-    set_flowmap_settings("a", "blending_mode", "non-accumulating") |>
+    set_flowmap_settings("a", "overlap", "non-accumulating") |>
     set_flowmap_settings("a", "wrap_longitude", TRUE) |>
     set_flowmap_settings("a", "location_label_props",
-                         list(getColor = "red", getSize = 14))
+                         list(color = "red", size = 14))
   settings <- map$x$flowmaps[[1L]]$settings
   expect_equal(settings$blendingMode, "non-accumulating")
   expect_true(settings$wrapLongitude)
   expect_equal(settings$locationLabelProps$getColor, c(255L, 0L, 0L, 255L))
+  expect_equal(settings$locationLabelProps$getSize, 14)
+  map <- set_flowmap_settings(map, "a", "blending_mode", "accumulate")
+  expect_equal(map$x$flowmaps[[1L]]$settings$blendingMode, "normal")
+  map <- set_flowmap_settings(map, "a", "blendingMode", "normal")
+  expect_equal(map$x$flowmaps[[1L]]$settings$blendingMode, "normal")
   expect_error(set_flowmap_settings(map, "a", "blendingMode", "multiply"), "one of")
   expect_error(set_flowmap_settings(map, "a", "wrapLongitude", "yes"), "TRUE or FALSE")
   expect_error(set_flowmap_settings(map, "a", "locationLabelProps", list(getText = 1)),
@@ -108,22 +126,24 @@ test_that("FlowmapGL standalone blending configures canvas clearing and supports
     ))
   )
   locations <- data.frame(
-    id = c("a", "b"), name = c("East", "West"),
+    id = c("a", "b"), name = c("East", "West"), code = c("EE", "WW"),
     lat = c(40.75, 40.75), lon = c(-74.01, -73.98)
   )
   flows <- data.frame(origin = "a", dest = "b", count = 3)
   map <- maplibre(style = blank_style, center = c(-73.98, 40.75), zoom = 11) |>
     add_flowmap(
       id = "flows", locations = locations, flows = flows,
-      flow_blending_mode = "non-accumulating",
+      flow_overlap = "non-accumulating",
       flow_wrap_longitude = TRUE,
       flow_location_labels_enabled = TRUE,
       flow_location_label_props = list(
-        getSize = 13, getColor = "#ff0000", collisionEnabled = TRUE
+        size = 13, color = "#ff0000", collision_enabled = TRUE
       ),
+      flow_scale_lock = FALSE,
+      flow_scale_domains = list(flow_magnitude = c(0, 50)),
       flow_clustering_enabled = FALSE, tooltip = FALSE
     ) |>
-    add_flowmap_legend("flows", placement = "bottom-left")
+    add_flowmap_legend("flows", position = "bottom-left")
 
   dir <- tempfile("mapgl-flowmap-95-browser-")
   dir.create(dir)
@@ -207,18 +227,63 @@ test_that("FlowmapGL standalone blending configures canvas clearing and supports
   expect_true("flowmap-canvas-clear" %in% initial$effects)
   expect_true("mapgl-flowmap-legend-flows" %in% initial$legends)
 
-  # The built-in legend lock button must change the canonical FlowmapLayer.
-  clicked <- js(
-    "var m=document.querySelector('.html-widget').map;
-     var w=(m._deckgl.props.widgets||[]).find(x=>x.id==='mapgl-flowmap-legend-flows');
-     if(!w)return false;
-     w.props.onToggleLock(true);
-     return m._flowmapsConfig[0].settings.scaleLock.enabled;"
-  )
-  expect_true(clicked)
+  # The built-in legend lock button must change the canonical FlowmapLayer
+  # and lock to the configured domains, also after unlocking and relocking.
+  toggle <- function(locked) {
+    js(paste0(
+      "var m=document.querySelector('.html-widget').map;
+       var w=(m._deckgl.props.widgets||[]).find(x=>x.id==='mapgl-flowmap-legend-flows');
+       if(!w)return false;
+       w.props.onToggleLock(", tolower(locked), ");
+       return m._flowmapsConfig[0].settings.scaleLock.enabled;"
+    ))
+  }
+  expect_true(toggle(TRUE))
   expect_true(wait_for(
     "var m=document.querySelector('.html-widget').map;
-     return !!m._mapglFlowmapLayers[0].props.scaleLock.enabled;"
+     var l=m._mapglFlowmapLayers[0];
+     return l.props.scaleLock.enabled === true &&
+       l.state.lockedScaleDomains && l.state.lockedScaleDomains.flowMagnitude[1] === 50;"
+  ))
+  expect_false(toggle(FALSE))
+  expect_true(toggle(TRUE))
+  expect_true(wait_for(
+    "var m=document.querySelector('.html-widget').map;
+     var l=m._mapglFlowmapLayers[0];
+     return l.props.scaleLock.enabled === true &&
+       l.props.scaleLock.domains.flowMagnitude[1] === 50 &&
+       l.state.lockedScaleDomains.flowMagnitude[1] === 50;"
+  ))
+
+  # Shiny updates of the domains keep the lock state, and vice versa.
+  js("var m=document.querySelector('.html-widget').map;
+      return MapGLFlowmapPlugin.setSettings(m, 'flows', {scaleDomains:{flowMagnitude:[0,80]}});")
+  expect_true(wait_for(
+    "var m=document.querySelector('.html-widget').map;
+     var l=m._mapglFlowmapLayers[0];
+     return l.props.scaleLock.enabled === true &&
+       l.state.lockedScaleDomains.flowMagnitude[1] === 80;"
+  ))
+  js("var m=document.querySelector('.html-widget').map;
+      return MapGLFlowmapPlugin.setSettings(m, 'flows', {scaleLock:false});")
+  expect_true(wait_for(
+    "var m=document.querySelector('.html-widget').map;
+     var p=m._mapglFlowmapLayers[0].props;
+     return p.scaleLock.enabled === false && p.scaleLock.domains.flowMagnitude[1] === 80;"
+  ))
+
+  # A new label column must reach FlowmapGL's label data, not only its props.
+  expect_true(wait_for(
+    "var m=document.querySelector('.html-widget').map;
+     var labels=m._mapglFlowmapLayers[0].state.layersData.locationLabels||[];
+     return labels.indexOf('East') >= 0;"
+  ))
+  js("var m=document.querySelector('.html-widget').map;
+      return MapGLFlowmapPlugin.setSettings(m, 'flows', {locationLabelColumn:'code'});")
+  expect_true(wait_for(
+    "var m=document.querySelector('.html-widget').map;
+     var labels=m._mapglFlowmapLayers[0].state.layersData.locationLabels||[];
+     return labels.indexOf('EE') >= 0 && labels.indexOf('East') < 0;"
   ))
 
   js("var m=document.querySelector('.html-widget').map;

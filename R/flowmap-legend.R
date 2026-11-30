@@ -6,11 +6,13 @@
 #'
 #' @param map A map object created with [maplibre()] or [mapboxgl()].
 #' @param id ID of an existing flowmap layer (not the legend's ID).
-#' @param placement One of `"top-left"`, `"top-right"`, `"bottom-left"`,
-#'   `"bottom-right"`.
-#' @param sections Which sections to show: `"flowThickness"` and/or
-#'   `"locationCircles"`.
+#' @param position One of `"bottom-left"` (the default), `"bottom-right"`,
+#'   `"top-left"`, or `"top-right"`.
+#' @param sections Which sections to show: `"flow_thickness"` and/or
+#'   `"location_circles"`.
 #' @param show_lock_control Whether to show the button for locking the scales.
+#'   Locking uses the layer's `flow_scale_domains` when they are set, and
+#'   otherwise freezes the scales at their current values.
 #'
 #' @return The modified map object.
 #' @export
@@ -22,8 +24,8 @@
 add_flowmap_legend <- function(
   map,
   id,
-  placement = c("bottom-left", "bottom-right", "top-left", "top-right"),
-  sections = c("flowThickness", "locationCircles"),
+  position = c("bottom-left", "bottom-right", "top-left", "top-right"),
+  sections = c("flow_thickness", "location_circles"),
   show_lock_control = TRUE
 ) {
   if (!inherits(map, "mapboxgl") && !inherits(map, "maplibregl")) {
@@ -34,17 +36,17 @@ add_flowmap_legend <- function(
       !any(vapply(map$x$flowmaps, function(layer) identical(layer$id, id), logical(1)))) {
     rlang::abort("`id` must identify a flowmap already added to `map`.")
   }
-  placement <- match.arg(placement)
-  choices <- c("flowThickness", "locationCircles")
+  position <- match.arg(position)
+  choices <- c(flow_thickness = "flowThickness", location_circles = "locationCircles")
   if (!is.character(sections) || !length(sections) || anyNA(sections) ||
-      anyDuplicated(sections) || any(!sections %in% choices)) {
-    rlang::abort("`sections` must contain unique values from `flowThickness` and `locationCircles`.")
+      anyDuplicated(sections) || any(!sections %in% names(choices))) {
+    rlang::abort("`sections` must contain unique values from `flow_thickness` and `location_circles`.")
   }
   flowmap_validate_logical(show_lock_control, "show_lock_control")
   entry <- list(
     id = id,
-    placement = placement,
-    sections = I(sections),
+    placement = position,
+    sections = I(unname(choices[sections])),
     showLockControl = show_lock_control
   )
   old <- map$x$flowmapLegends

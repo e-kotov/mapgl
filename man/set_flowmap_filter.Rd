@@ -9,8 +9,7 @@ set_flowmap_filter(
   id,
   selected_locations = NULL,
   location_filter_mode = NULL,
-  selected_time_range = NULL,
-  selected_time_ranges = NULL
+  selected_time_range = NULL
 )
 }
 \arguments{
@@ -22,11 +21,10 @@ set_flowmap_filter(
 
 \item{location_filter_mode}{Optional location filter mode: \code{"ALL"}, \code{"INCOMING"}, \code{"OUTGOING"}, or \code{"BETWEEN"}.}
 
-\item{selected_time_range}{Optional vector of two dates for time filtering.}
-
-\item{selected_time_ranges}{Optional list of non-overlapping or disjoint two-element
-intervals. Use \code{list()} to clear; not valid together with
-\code{selected_time_range}.}
+\item{selected_time_range}{Optional time filter: one two-element range, or
+a list of ranges, in the forms accepted by \code{flow_selected_time_range} in
+\code{\link[=add_flowmap]{add_flowmap()}}. Use \code{list()} to clear the time filter. \code{NULL} (the
+default) leaves the current time filter unchanged.}
 }
 \value{
 The modified map proxy.

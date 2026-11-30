@@ -1,7 +1,14 @@
 # mapgl (development version)
 
-* Experimental FlowmapGL controls: `flow_scale_lock`, optional fixed `flow_scale_domains`, disjoint `flow_selected_time_ranges`, `flow_location_label_column`, `flow_projection = "globe"`, and `flow_view_id`. The new `add_flowmap_legend()` shows live flow/circle scales and an optional scale-lock button. These are opt-in; verify experimental globe basemap alignment before production use. `set_flowmap_filter()` now accepts `selected_time_ranges` to update non-contiguous intervals in Shiny.
+* Flowmap scale locking: `add_flowmap()` gains `flow_scale_lock` and `flow_scale_domains` (`flow_magnitude` and/or `location_totals` limits). Fixed domains lock the scales on their own; `flow_scale_lock = TRUE` without domains freezes the scales at first draw. A lock takes precedence over `flow_adaptive_scales_enabled` and `flow_temporal_scale_domain`. `set_flowmap_settings()` changes the lock with `scaleLock` and the limits with `scaleDomains`; each keeps the other.
 
+* The new `add_flowmap_legend()` shows the live flow-thickness and location-circle scales, with an optional lock button. Locking uses the layer's fixed domains when they are set.
+
+* `flow_selected_time_range` in `add_flowmap()` and `selected_time_range` in `set_flowmap_filter()` accept a list of separate ranges as well as one range; `list()` clears the time filter. Ranges include their start and exclude their end. Strings must be ISO 8601 dates or date-times; numbers are milliseconds since 1970-01-01 UTC, with a warning when they look like seconds. A time range now requires `flow_time_column`. Separate ranges rely on a mapgl patch to the bundled FlowmapGL.
+
+* `flow_location_label_column` chooses the `locations` column used for labels; `set_flowmap_settings()` can change it with `locationLabelColumn`.
+
+* Experimental: `flow_projection = "globe"` draws flows with deck.gl's GlobeView on maps created with `projection = "globe"`. It cannot be combined with `before_id` or `slot`. Check the alignment with the basemap visually.
 
 * `add_source()` accepts a relative path to a GeoJSON file, such as `"data/lines.geojson"`, as well as a URL. The browser resolves the path against the page, so the file must be served alongside the saved HTML.
 
@@ -11,7 +18,7 @@
 
 * Upgrade the bundled FlowmapGL runtime to 9.5.0, deck.gl 9.4.1, and a **single shared luma.gl 9.4.2 dependency tree**. This avoids the previous duplicate luma.gl 9.4.0/9.4.2 installations that broke GPU picking. Preserve the custom `flow_temporal_scale_domain` extension via a rebased standard patch. The bundle also includes upstream rendering, clustering, picking, antimeridian and location-label fixes. The reproducible build and R/browser checks cover the upgrade.
 
-* `add_flowmap()` adds `flow_wrap_longitude` to opt into shortest antimeridian routes, `flow_blending_mode` for GPU `"non-accumulating"` flow rendering, and `flow_location_label_props` for validated TextLayer styling (font, color, outline, background and collision filtering). Standalone overlays automatically set the matching canvas clear effect and CSS blend for the GPU mode. `set_flowmap_settings()` accepts the corresponding dynamic settings `wrapLongitude`, `blendingMode`, and `locationLabelProps`. Defaults remain unchanged; custom JavaScript label callbacks are not supported.
+* `add_flowmap()` adds `flow_wrap_longitude` to opt into shortest antimeridian routes, `flow_overlap = "non-accumulating"` to stop overlapping flow lines from building up color on the GPU (separate from the CSS `flow_blend`), and `flow_location_label_props` for validated label styling with R-style names (`size`, `color`, `font_family`, `outline_width`, `background`, `collision_enabled`, ...). Standalone overlays automatically set the matching canvas clear effect and CSS blend for `"non-accumulating"`. `set_flowmap_settings()` accepts the corresponding dynamic settings `wrapLongitude`, `blendingMode` (alias `overlap`), and `locationLabelProps`. Defaults remain unchanged; custom JavaScript label callbacks are not supported.
 
 * Interactive categorical legends can isolate a category: press and hold a legend item to show that category alone, and hold it again to show every category. A plain click still toggles one category. `only_button = TRUE` adds an "only" button on hover that does the same.
 

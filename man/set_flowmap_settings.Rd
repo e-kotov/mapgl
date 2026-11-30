@@ -15,8 +15,9 @@ object created by \code{\link[=mapboxgl_proxy]{mapboxgl_proxy()}} or \code{\link
 \item{name}{The setting name to update. Supported canonical FlowMapGL
 setting names are \code{opacity}, \code{colorScheme}, \code{darkMode}, \code{fadeAmount},
 \code{highlightColor}, \code{locationsEnabled}, \code{locationTotalsEnabled},
-\code{locationLabelsEnabled}, \code{locationLabelProps}, \code{blendingMode},
-\code{wrapLongitude}, \code{scaleLock}, \code{locationLabelColumn}, \code{flowLinesRenderingMode},
+\code{locationLabelsEnabled}, \code{locationLabelProps}, \code{locationLabelColumn},
+\code{scaleLock}, \code{scaleDomains}, \code{blendingMode}, \code{wrapLongitude},
+\code{flowLinesRenderingMode},
 \code{flowLineThicknessScale}, \code{flowLineCurviness}, \code{clusteringEnabled},
 \code{clusteringAuto}, \code{clusteringLevel}, \code{fadeEnabled},
 \code{fadeOpacityEnabled}, \code{adaptiveScalesEnabled}, \code{temporalScaleDomain},
@@ -25,11 +26,10 @@ setting names are \code{opacity}, \code{colorScheme}, \code{darkMode}, \code{fad
 such as \code{color_scheme}, \code{temporal_scale_domain},
 \code{max_top_flows_display_num}, \code{flow_endpoints_in_viewport_mode},
 \code{location_label_props}, \code{location_label_column}, \code{scale_lock},
-\code{blending_mode}, \code{wrap_longitude},
+\code{scale_domains}, \code{blending_mode} (or \code{overlap}), \code{wrap_longitude},
 \code{click_to_filter}, \code{hover_to_spotlight}, and \code{spotlight_mode} are accepted
 and normalized internally.
-Filter state (\code{selectedTimeRange}, \code{selectedTimeRanges},
-\code{selectedLocations}, and
+Filter state (\code{selectedTimeRange}, \code{selectedLocations}, and
 \code{locationFilterMode}) must be updated with \code{\link[=set_flowmap_filter]{set_flowmap_filter()}}.}
 
 \item{value}{The setting value.}
@@ -51,12 +51,15 @@ be \code{"straight"}, \code{"animated-straight"}, or \code{"curved"}.
 \code{temporalScaleDomain} must be \code{"selected"} or \code{"all"}.
 \code{flowEndpointsInViewportMode} must be \code{"any"} or \code{"both"}.
 \code{spotlightMode} must be \code{"spotlight"}, \code{"grayscale"}, or \code{"brighten"}.
-\code{blendingMode} must be \code{"normal"} or \code{"non-accumulating"};
-\code{wrapLongitude} must be logical; \code{scaleLock} accepts a logical
-or a list with \code{enabled} and optional locked \code{domains}; and
-\code{locationLabelProps} follows
-\code{flow_location_label_props} in \code{add_flowmap()}.
-Standalone overlays also update canvas clear effects and CSS compositing
-when \code{blendingMode} changes.
+\code{blendingMode} takes the values of \code{flow_overlap} in \code{\link[=add_flowmap]{add_flowmap()}}
+(\code{"accumulate"} or \code{"non-accumulating"}; \code{"normal"} is accepted for
+\code{"accumulate"}). On standalone overlays, changing it also changes the
+canvas clear effect and CSS blend. \code{wrapLongitude} must be logical.
+\code{locationLabelProps} follows \code{flow_location_label_props}, and \code{NULL} resets
+it. \code{locationLabelColumn} must name a column in the flowmap's \code{locations}
+(checked when \code{map} is a map object), and \code{NULL} resets labels to \code{name}.
+\code{scaleLock} must be \code{TRUE} or \code{FALSE} and keeps any configured domains;
+\code{scaleDomains} follows \code{flow_scale_domains} and does not change whether the
+scale is locked. \code{NULL} clears the domains.
 Boolean settings must be scalar \code{TRUE} or \code{FALSE}.
 }

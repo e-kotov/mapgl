@@ -69,6 +69,7 @@ reference:
     desc: "Functions to add and customize origin-destination flow maps"
     contents:
       - add_flowmap
+      - add_flowmap_legend
       - set_flowmap_filter
       - set_flowmap_settings
       - flowmap_color_schemes
