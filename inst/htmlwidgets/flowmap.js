@@ -388,9 +388,44 @@ window.MapGLFlowmapPlugin = (function () {
     return index;
   }
 
+  function getLocationRowIndex(config) {
+    const data = config && config.data;
+    const rows = data && data._locationsRows;
+    if (!Array.isArray(rows)) {
+      return null;
+    }
+    if (data._locationsRowIndex && data._locationsRowIndexRows === rows) {
+      return data._locationsRowIndex;
+    }
+    const index = new Map();
+    rows.forEach(function (row) {
+      index.set(String(row.id), row);
+    });
+    data._locationsRowIndex = index;
+    data._locationsRowIndexRows = rows;
+    return index;
+  }
+
+  // FlowmapGL uses one name for map labels and picked objects. With a label
+  // column, tooltips and popups keep the location's own `name` (or `id`).
+  function sourceLocationName(config, location) {
+    const settings = (config && config.settings) || {};
+    if (!settings.locationLabelColumn || !location) return undefined;
+    const index = getLocationRowIndex(config);
+    const row = index && index.get(String(location.id));
+    if (!row) return undefined;
+    return row.name === null || row.name === undefined || row.name === ""
+      ? row.id
+      : row.name;
+  }
+
   function flowmapProps(object, objectType, config) {
     const props = Object.assign({}, object);
     if (objectType === "location") {
+      const ownName = sourceLocationName(config, object.location || object);
+      if (ownName !== undefined) {
+        props.name = ownName;
+      }
       const totals = object.totals || {};
       props.incoming = totals.incomingCount;
       props.outgoing = totals.outgoingCount;
@@ -406,10 +441,12 @@ window.MapGLFlowmapPlugin = (function () {
     } else if (objectType === "flow") {
       const origin = object.origin || {};
       const dest = object.dest || {};
+      const originName = sourceLocationName(config, origin);
+      const destName = sourceLocationName(config, dest);
       props.origin_id = origin.id;
-      props.origin_name = origin.name;
+      props.origin_name = originName !== undefined ? originName : origin.name;
       props.dest_id = dest.id;
-      props.dest_name = dest.name;
+      props.dest_name = destName !== undefined ? destName : dest.name;
       // Extra `flows` columns, when the hovered flow is exactly one input row
       // (not a clustered or summed flow). Built-in keys are never overwritten.
       const index = getFlowRowIndex(config);
@@ -779,11 +816,103 @@ window.MapGLFlowmapPlugin = (function () {
     return [10, 10];
   }
 
+  // A standalone Deck canvas must use FlowmapGL's frame-level clear effect
+  // and its matching CSS compositing for non-accumulating GPU blending.
+  // The overlay canvas is shared: use the first visible flowmap's settings.
+  function applyStandaloneFlowmapCanvasSettings(map, settings) {
+    const canvas = map._deckCanvas;
+    if (!canvas) return;
+    const props = {
+      blendingMode: settings.blendingMode || "normal",
+      darkMode: Boolean(settings.darkMode)
+    };
+
+    if (props.blendingMode === "non-accumulating") {
+      canvas.style.mixBlendMode = FlowmapGL.getFlowmapCanvasStyle(props).mixBlendMode;
+    } else if (settings.flowBlend) {
+      canvas.style.mixBlendMode = typeof settings.flowBlend === "string"
+        ? settings.flowBlend
+        : (props.darkMode ? "screen" : "multiply");
+    } else {
+      canvas.style.mixBlendMode = "";
+    }
+
+    const key = props.blendingMode + ":" + props.darkMode;
+    if (map._deckgl && map._flowmapCanvasModeKey !== key) {
+      map._deckgl.setProps({
+        effects: FlowmapGL.getFlowmapCanvasEffects(props)
+      });
+      map._flowmapCanvasModeKey = key;
+    }
+  }
+
+  // Connect the upstream FlowmapLegendWidget to each flowmap's live scale state.
+  function flowmapLegendWidgets(map) {
+    if (!FlowmapGL.FlowmapLegendWidget) return [];
+    if (!map._flowmapLegendWidgetCache) map._flowmapLegendWidgetCache = {};
+    return (map._flowmapLegendsConfig || []).map(function (spec) {
+      const layer = (map._flowmapsConfig || []).find(function (c) { return c.id === spec.id; });
+      if (!layer || layer.visibility === "none") return null;
+      const opts = layer.settings || {};
+      const id = spec.id;
+      const props = {
+        id: "mapgl-flowmap-legend-" + id,
+        placement: spec.placement || "bottom-left",
+        sections: spec.sections || ["flowThickness", "locationCircles"],
+        showLockControl: spec.showLockControl !== false,
+        darkMode: Boolean(opts.darkMode),
+        scaleState: map._flowmapScaleStates && map._flowmapScaleStates[id],
+        style: {pointerEvents: "auto", margin: "12px", marginBottom: "44px"},
+        onToggleLock: function (locked) {
+          // Only the lock state changes; configured domains stay in place.
+          setSettings(map, id, {scaleLock: locked});
+        }
+      };
+      // Keep widget identity stable when flow layers redraw (e.g. during
+      // hover spotlight). Otherwise legend DOM and the focused lock button
+      // would be repeatedly unmounted.
+      // Re-render only when the legend's inputs change: rendering replaces
+      // its DOM, which would also drop keyboard focus from the lock button.
+      const key = JSON.stringify([props.placement, props.sections,
+        props.showLockControl, props.darkMode, props.scaleState || null]);
+      let widget = map._flowmapLegendWidgetCache[id];
+      if (!widget) {
+        widget = new FlowmapGL.FlowmapLegendWidget(props);
+        widget._mapglKey = key;
+        map._flowmapLegendWidgetCache[id] = widget;
+      } else if (widget._mapglKey !== key) {
+        const root = widget.rootElement;
+        const active = typeof document !== "undefined" ? document.activeElement : null;
+        const hadFocus = Boolean(root && active && root.contains(active));
+        widget._mapglKey = key;
+        widget.setProps(props);
+        if (hadFocus) {
+          requestAnimationFrame(function () {
+            const button = widget.rootElement && widget.rootElement.querySelector("button");
+            if (button) button.focus();
+          });
+        }
+      }
+      return widget;
+    }).filter(Boolean);
+  }
+
+  function refreshFlowmapLegendWidgets(map) {
+    const overlay = map._mapglFlowmapOverlay || map._deckgl;
+    if (overlay && (map._flowmapLegendsConfig || []).length) {
+      overlay.setProps({widgets: flowmapLegendWidgets(map)});
+    }
+  }
+
   function ensureOverlay(map, interleaved, elId, settings) {
     if (typeof FlowmapGL === "undefined") {
       console.error("FlowmapGL is not loaded. Cannot add flowmap layers.");
       return null;
     }
+    // Globe flows use one GlobeView on the standalone Deck. FlowmapLayer
+    // draws into it without a view ID. R rejects globe with before_id/slot.
+    const globe = settings && settings.flowProjection === "globe";
+    const deckViews = globe ? new FlowmapGL.GlobeView({id: "maplibre"}) : undefined;
 
     if (interleaved) {
       // Interleaved mode (MapboxOverlay) for layer ordering (beforeId/slot)
@@ -822,6 +951,7 @@ window.MapGLFlowmapPlugin = (function () {
       map.addControl(overlay);
       map._mapglFlowmapOverlay = overlay;
       map._mapglFlowmapOverlayInterleaved = true;
+      map._flowmapCanvasModeKey = null;
 
       map.once("remove", function () {
         map._mapglFlowmapOverlay = null;
@@ -837,21 +967,8 @@ window.MapGLFlowmapPlugin = (function () {
         map._deckgl &&
         map._mapglFlowmapOverlayInterleaved === false
       ) {
-        // Update blending styles on the existing canvas during widget updates
-        // NOTE: blend must go on the canvas, not the container, to avoid
-        // stacking-context isolation that prevents cross-element blending.
-        const deckCanvas = map._deckCanvas;
-        if (deckCanvas) {
-          if (settings && settings.flowBlend) {
-            if (typeof settings.flowBlend === "string") {
-              deckCanvas.style.mixBlendMode = settings.flowBlend;
-            } else {
-              deckCanvas.style.mixBlendMode = settings.darkMode ? "screen" : "multiply";
-            }
-          } else {
-            deckCanvas.style.mixBlendMode = "";
-          }
-        }
+        // Reconfigure CSS compositing and frame effects when a widget updates.
+        applyStandaloneFlowmapCanvasSettings(map, settings || {});
         return map._deckgl;
       }
 
@@ -903,6 +1020,7 @@ window.MapGLFlowmapPlugin = (function () {
 
       const deckInstance = new FlowmapGL.Deck({
         canvas: deckCanvas,
+        ...(deckViews ? {views: deckViews} : {}),
         controller: false, // map controls the camera
         _useDevicePixels: true,
         initialViewState: initialViewState,
@@ -1097,19 +1215,9 @@ window.MapGLFlowmapPlugin = (function () {
       map._deckgl = deckInstance;
       map._mapglFlowmapOverlayInterleaved = false;
 
-      // Apply CSS Blending directly to the canvas element.
-      // IMPORTANT: The container must NOT have a z-index (other than auto)
-      // because that creates a stacking context which isolates the canvas
-      // and prevents mix-blend-mode from blending with the underlying map.
-      if (settings && settings.flowBlend) {
-        if (typeof settings.flowBlend === "string") {
-          deckCanvas.style.mixBlendMode = settings.flowBlend;
-        } else {
-          deckCanvas.style.mixBlendMode = settings.darkMode ? "screen" : "multiply";
-        }
-      } else {
-        deckCanvas.style.mixBlendMode = "";
-      }
+      // Keep the canvas outside a z-index stacking context so CSS blending
+      // combines it with the underlying MapLibre/Mapbox basemap.
+      applyStandaloneFlowmapCanvasSettings(map, settings || {});
 
       map.once("remove", function () {
         if (map._deckgl) {
@@ -1141,7 +1249,11 @@ window.MapGLFlowmapPlugin = (function () {
       previousData &&
       nextData.locations === previousData.locations &&
       nextData.flows === previousData.flows &&
-      nextData.clusterLevels === previousData.clusterLevels
+      nextData.clusterLevels === previousData.clusterLevels &&
+      // With clustering, FlowmapGL stores location names in its cluster
+      // index when it builds the data provider. A new label column needs a
+      // new provider, or the labels keep the old names.
+      nextData.labelColumn === previousData.labelColumn
     );
   }
 
@@ -1203,6 +1315,7 @@ window.MapGLFlowmapPlugin = (function () {
       data: {
         locations: locations,
         flows: flows,
+        labelColumn: settings.locationLabelColumn || null,
         ...(customClusterLevels ? { clusterLevels: customClusterLevels } : {})
       },
       dataComparator: flowmapDataComparator,
@@ -1211,6 +1324,7 @@ window.MapGLFlowmapPlugin = (function () {
       pickable: isPickable,
       visible: config.visibility !== "none",
       opacity: settings.opacity == null ? 1 : settings.opacity,
+      blendingMode: settings.blendingMode || "normal",
       colorScheme: settings.colorScheme,
       darkMode: settings.darkMode,
       fadeAmount: settings.fadeAmount,
@@ -1218,7 +1332,9 @@ window.MapGLFlowmapPlugin = (function () {
       locationsEnabled: settings.locationsEnabled,
       locationTotalsEnabled: settings.locationTotalsEnabled,
       locationLabelsEnabled: flowmapLabelsVisible(map, settings),
+      locationLabelProps: settings.locationLabelProps || undefined,
       flowLinesRenderingMode: settings.flowLinesRenderingMode,
+      wrapLongitude: Boolean(settings.wrapLongitude),
       flowLineThicknessScale: settings.flowLineThicknessScale == null ? 1 : settings.flowLineThicknessScale,
       flowLineCurviness: settings.flowLineCurviness == null ? 1 : settings.flowLineCurviness,
       clusteringEnabled: settings.clusteringEnabled,
@@ -1230,8 +1346,38 @@ window.MapGLFlowmapPlugin = (function () {
       temporalScaleDomain: settings.temporalScaleDomain || "selected",
       maxTopFlowsDisplayNum: settings.maxTopFlowsDisplayNum,
       flowEndpointsInViewportMode: settings.flowEndpointsInViewportMode,
-      scaleLock: settings._scaleLock,
+      scaleLock: settings._scaleLock || settings.scaleLock,
+      _mapglScaleReset: settings._scaleResetToken || 0,
+      _mapglLockedDomains: function () {
+        return map._flowmapLockedDomains && map._flowmapLockedDomains[canonicalId];
+      },
       onScaleChange: function (scaleState) {
+        if (config.id === canonicalId) {
+          // Remember automatically captured domains so a hidden and shown
+          // layer keeps them. Fixed domains need no copy.
+          const lock = settings.scaleLock;
+          if (lock && lock.enabled && !lock.domains && scaleState &&
+              scaleState.locked && hasScaleDomains(scaleState.domains)) {
+            if (!map._flowmapLockedDomains) map._flowmapLockedDomains = {};
+            if (!hasScaleDomains(map._flowmapLockedDomains[canonicalId])) {
+              map._flowmapLockedDomains[canonicalId] = scaleState.domains;
+            }
+          }
+          if (!map._flowmapScaleStates) map._flowmapScaleStates = {};
+          if (!map._flowmapScaleStateKeys) map._flowmapScaleStateKeys = {};
+          const key = JSON.stringify(scaleState || null);
+          if (map._flowmapScaleStateKeys[canonicalId] !== key) {
+            map._flowmapScaleStateKeys[canonicalId] = key;
+            map._flowmapScaleStates[canonicalId] = scaleState;
+            if (!map._flowmapLegendRefreshPending) {
+              map._flowmapLegendRefreshPending = true;
+              requestAnimationFrame(function () {
+                map._flowmapLegendRefreshPending = false;
+                refreshFlowmapLegendWidgets(map);
+              });
+            }
+          }
+        }
         if (config.id === canonicalId && scaleState && scaleState.domains) {
           if (!map._flowmapScaleDomains) {
             map._flowmapScaleDomains = {};
@@ -1267,7 +1413,10 @@ window.MapGLFlowmapPlugin = (function () {
         return location.lon;
       },
       getLocationName: function (location) {
-        return location.name || location.id;
+        const value = settings.locationLabelColumn && location[settings.locationLabelColumn];
+        return value === null || value === undefined || value === ""
+          ? (location.name || location.id)
+          : String(value);
       },
       getFlowOriginId: function (flow) {
         return flow.origin;
@@ -1282,25 +1431,26 @@ window.MapGLFlowmapPlugin = (function () {
 
     if (settings.timeColumn) {
       layerProps.getFlowTime = function (flow) {
-        return flow.time ? new Date(flow.time) : undefined;
+        // 0 is a valid numeric time (for example hour 0).
+        return flow.time != null && flow.time !== "" ? new Date(flow.time) : undefined;
       };
     }
 
     if (settings.selectedTimeRange) {
-      layerProps.filter = {
-        ...layerProps.filter,
-        selectedTimeRange: [
-          new Date(settings.selectedTimeRange[0]),
-          new Date(settings.selectedTimeRange[1])
-        ]
-      };
+      const range = normalizeTimeRanges([settings.selectedTimeRange], config.id)[0];
+      if (range) {
+        layerProps.filter = {
+          ...layerProps.filter,
+          selectedTimeRange: range
+        };
+      }
     }
 
     if (settings.selectedTimeRanges) {
       layerProps.filter = {
         ...layerProps.filter,
         selectedTimeRange: null,
-        selectedTimeRanges: normalizeTimeRanges(settings.selectedTimeRanges)
+        selectedTimeRanges: normalizeTimeRanges(settings.selectedTimeRanges, config.id)
       };
     }
 
@@ -1354,8 +1504,48 @@ window.MapGLFlowmapPlugin = (function () {
     return layer;
   }
 
+  // FlowmapGL keeps automatically captured scale domains in layer state. Three
+  // cases need help from mapgl: clearing fixed domains while locked (FlowmapGL
+  // would keep the old ones), a capture from an empty selection (FlowmapGL
+  // would keep `{}` and stay adaptive), and hide/show (a hidden layer is
+  // removed, so its captured domains would be lost). `_mapglScaleReset`
+  // changes when domains are cleared; `_mapglLockedDomains` returns the
+  // domains captured for this flowmap, kept per map and flowmap ID.
+  let mapglFlowmapLayerClass = null;
+  function getFlowmapLayerClass() {
+    if (mapglFlowmapLayerClass) return mapglFlowmapLayerClass;
+    const Base = FlowmapGL.FlowmapLayer;
+    class MapglFlowmapLayer extends Base {
+      _getNextLockedScaleDomains(oldProps, props) {
+        const lock = props.scaleLock;
+        if (lock && lock.enabled && !lock.domains) {
+          if (props._mapglScaleReset !== (oldProps && oldProps._mapglScaleReset)) {
+            return undefined;
+          }
+          const cached = typeof props._mapglLockedDomains === "function"
+            ? props._mapglLockedDomains()
+            : undefined;
+          if (hasScaleDomains(cached)) return cached;
+          const next = super._getNextLockedScaleDomains(oldProps, props);
+          return hasScaleDomains(next) ? next : undefined;
+        }
+        return super._getNextLockedScaleDomains(oldProps, props);
+      }
+    }
+    MapglFlowmapLayer.layerName = "MapglFlowmapLayer";
+    mapglFlowmapLayerClass = MapglFlowmapLayer;
+    return mapglFlowmapLayerClass;
+  }
+
+  // An automatic capture is usable once it has a flow-magnitude domain; a
+  // capture from an empty selection has none (or only location totals).
+  function hasScaleDomains(domains) {
+    return Boolean(domains && domains.flowMagnitude);
+  }
+
   function makeFlowmapLayer(layerProps) {
-    const layer = new FlowmapGL.FlowmapLayer(layerProps);
+    const FlowmapLayerClass = getFlowmapLayerClass();
+    const layer = new FlowmapLayerClass(layerProps);
     layer._mapglOnHover = layerProps.onHover;
     layer._mapglOnClick = layerProps.onClick;
     return layer;
@@ -1401,7 +1591,7 @@ window.MapGLFlowmapPlugin = (function () {
     const sourceLayer = (map._mapglFlowmapLayers || []).find(function (layer) {
       return layer._mapglCanonicalId === flowmapId && layer.state;
     });
-    // FlowmapGL 9.4.0 does not expose these provider/cluster accessors as a
+    // FlowmapGL 9.5.0 does not expose these provider/cluster accessors as a
     // public FlowmapLayer API. Keep this compatibility boundary in one place:
     // the spotlight overlay needs the canonical layer's cluster membership
     // and flow ID accessors.
@@ -1476,6 +1666,7 @@ window.MapGLFlowmapPlugin = (function () {
       map._flowmapHoverTimers = {};
     }
     map._flowmapsConfig = x.flowmaps;
+    map._flowmapLegendsConfig = x.flowmapLegends || [];
     map._flowmapHTMLWidgets = HTMLWidgets;
 
     // A set_style() wipes the basemap (and, in interleaved mode, the deck
@@ -1532,6 +1723,13 @@ window.MapGLFlowmapPlugin = (function () {
 
   function redrawFlowmaps(map, HTMLWidgets) {
     if (!map._flowmapsConfig) return;
+    if (map._deckgl && map._mapglFlowmapOverlayInterleaved === false) {
+      const firstVisible = map._flowmapsConfig.find(function (config) {
+        return config.visibility !== "none";
+      });
+      const canvasConfig = firstVisible || map._flowmapsConfig[0];
+      applyStandaloneFlowmapCanvasSettings(map, (canvasConfig && canvasConfig.settings) || {});
+    }
     const HTMLWidgetsInstance = HTMLWidgets || map._flowmapHTMLWidgets;
     const layers = [];
 
@@ -1652,7 +1850,9 @@ window.MapGLFlowmapPlugin = (function () {
     map._mapglFlowmapLayers = layers;
     const overlay = map._mapglFlowmapOverlay || map._deckgl;
     if (overlay) {
-      overlay.setProps({ layers: layers });
+      overlay.setProps((map._flowmapLegendsConfig || []).length
+        ? {layers: layers, widgets: flowmapLegendWidgets(map)}
+        : {layers: layers});
     }
 
     // FlowmapBlue highlights the hovered location ID itself. Recreate
@@ -1683,7 +1883,7 @@ window.MapGLFlowmapPlugin = (function () {
             !contextLayer || !contextLayer.state || typeof contextLayer.setState !== "function") {
           return;
         }
-        // FlowmapGL 9.4.0's location-ring state uses this internal shape.
+        // FlowmapGL 9.5.0's location-ring state uses this internal shape.
         contextLayer.setState({
           highlightedObject: {
             type: "location",
@@ -1857,6 +2057,11 @@ window.MapGLFlowmapPlugin = (function () {
           config.settings = {};
         }
         Object.assign(config.settings, filter);
+        if (Object.prototype.hasOwnProperty.call(filter, "selectedTimeRanges")) {
+          delete config.settings.selectedTimeRange;
+        } else if (Object.prototype.hasOwnProperty.call(filter, "selectedTimeRange")) {
+          delete config.settings.selectedTimeRanges;
+        }
 
         if (Object.prototype.hasOwnProperty.call(filter, "selectedLocations")) {
           config.settings.selectedLocations = normalizeLocationIds(filter.selectedLocations);
@@ -1873,18 +2078,63 @@ window.MapGLFlowmapPlugin = (function () {
     return false;
   }
 
-  function normalizeTimeRanges(ranges) {
+  // R checks ranges, but the browser decides how strings without a zone map
+  // to local time. Drop ranges that are invalid or reversed here and say so.
+  function normalizeTimeRanges(ranges, id) {
     if (!Array.isArray(ranges)) {
       return null;
     }
 
-    return ranges
-      .filter(function (range) {
-        return Array.isArray(range) && range.length === 2;
-      })
-      .map(function (range) {
-        return [new Date(range[0]), new Date(range[1])];
-      });
+    const out = [];
+    ranges.forEach(function (range) {
+      if (!Array.isArray(range) || range.length !== 2) return;
+      const start = new Date(range[0]);
+      const end = new Date(range[1]);
+      if (isNaN(start.getTime()) || isNaN(end.getTime()) ||
+          start.getTime() >= end.getTime()) {
+        console.warn("mapgl flowmap '" + id + "': ignoring time range [" +
+          range[0] + ", " + range[1] + "] because this browser reads it as " +
+          "invalid or with its start not before its end.");
+        return;
+      }
+      out.push([start, end]);
+    });
+    return out;
+  }
+
+  // Flowmaps on one map share one Deck canvas. Non-accumulating rendering sets
+  // that canvas's clear effect and CSS blend, which depend on dark mode, so all
+  // flowmaps must then agree on both (add_flowmap() checks this in R).
+  function flowmapCanvasConflict(map, config, update) {
+    const changesMode = Object.prototype.hasOwnProperty.call(update, "blendingMode");
+    const changesDark = Object.prototype.hasOwnProperty.call(update, "darkMode");
+    if (!changesMode && !changesDark) return null;
+    const others = (map._flowmapsConfig || []).filter(function (c) {
+      return c !== config;
+    });
+    if (!others.length) return null;
+    const next = Object.assign({}, config.settings, update);
+    const nextMode = next.blendingMode || "normal";
+    const clash = others.some(function (c) {
+      const s = c.settings || {};
+      const mode = s.blendingMode || "normal";
+      if (mode !== nextMode) return true;
+      return nextMode === "non-accumulating" &&
+        Boolean(s.darkMode) !== Boolean(next.darkMode);
+    });
+    return clash
+      ? "flowmaps on one map must share the overlap mode, and the dark mode when " +
+        "non-accumulating; blendingMode/darkMode were not changed."
+      : null;
+  }
+
+  function locationsHaveColumn(locations, column) {
+    if (!locations) return false;
+    if (Array.isArray(locations)) {
+      return locations.length > 0 &&
+        Object.prototype.hasOwnProperty.call(locations[0], column);
+    }
+    return Object.prototype.hasOwnProperty.call(locations, column);
   }
 
   function setSettings(map, id, settings) {
@@ -1897,7 +2147,47 @@ window.MapGLFlowmapPlugin = (function () {
         if (!config.settings) {
           config.settings = {};
         }
-        Object.assign(config.settings, settings);
+        const update = Object.assign({}, settings);
+        // R exposes the lock state and its domains as separate settings;
+        // FlowmapGL takes one scaleLock object. Changing one keeps the other.
+        if (typeof update.scaleLock === "boolean" ||
+            Object.prototype.hasOwnProperty.call(update, "scaleDomains")) {
+          const lock = Object.assign(
+            {enabled: false, domains: null},
+            config.settings.scaleLock
+          );
+          if (typeof update.scaleLock === "boolean") {
+            lock.enabled = update.scaleLock;
+          }
+          if (Object.prototype.hasOwnProperty.call(update, "scaleDomains")) {
+            lock.domains = update.scaleDomains || null;
+            if (!lock.domains) {
+              // FlowmapGL keeps its last locked domains while the lock stays
+              // on. The token makes the next installed layer recapture, even
+              // when other redraws happen before Deck installs it.
+              update._scaleResetToken = (config.settings._scaleResetToken || 0) + 1;
+            }
+          }
+          // A new lock, an unlock or new domains start a new capture.
+          if (map._flowmapLockedDomains) {
+            delete map._flowmapLockedDomains[id];
+          }
+          update.scaleLock = lock;
+          delete update.scaleDomains;
+        }
+        const conflict = flowmapCanvasConflict(map, config, update);
+        if (conflict) {
+          console.warn("mapgl flowmap '" + id + "': " + conflict);
+          delete update.blendingMode;
+          delete update.darkMode;
+        }
+        if (update.locationLabelColumn &&
+            !locationsHaveColumn(config.data && config.data.locations,
+                                 update.locationLabelColumn)) {
+          console.warn("mapgl flowmap '" + id + "': locations have no column '" +
+            update.locationLabelColumn + "'; labels use the name column.");
+        }
+        Object.assign(config.settings, update);
         if (settings.hoverToSpotlight === false) {
           if (map._flowmapHoverTimers && map._flowmapHoverTimers[id]) {
             clearTimeout(map._flowmapHoverTimers[id]);

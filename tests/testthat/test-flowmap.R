@@ -347,7 +347,7 @@ test_that("add_flowmap validates tooltip content and style", {
   )
 })
 
-test_that("flowmap_color_schemes returns FlowMapGL 9.4.0 presets", {
+test_that("flowmap_color_schemes returns FlowMapGL 9.5.0 presets", {
   expected <- c(
     "Blues",
     "BluGrn",
@@ -698,7 +698,7 @@ test_that("set_flowmap_filter validates its arguments", {
       "flows",
       selected_time_range = c("a", "b")
     ),
-    "Date.*POSIXct.*numeric|numeric"
+    "ISO 8601"
   )
 })
 

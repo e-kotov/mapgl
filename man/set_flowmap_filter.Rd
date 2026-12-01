@@ -13,7 +13,9 @@ set_flowmap_filter(
 )
 }
 \arguments{
-\item{proxy}{A map proxy object.}
+\item{proxy}{A map proxy object created by \code{\link[=mapboxgl_proxy]{mapboxgl_proxy()}} or
+\code{\link[=maplibre_proxy]{maplibre_proxy()}}, or a map object created by \code{\link[=mapboxgl]{mapboxgl()}} or
+\code{\link[=maplibre]{maplibre()}}.}
 
 \item{id}{The ID of the flowmap layer to update.}
 
@@ -21,10 +23,15 @@ set_flowmap_filter(
 
 \item{location_filter_mode}{Optional location filter mode: \code{"ALL"}, \code{"INCOMING"}, \code{"OUTGOING"}, or \code{"BETWEEN"}.}
 
-\item{selected_time_range}{Optional vector of two dates for time filtering.}
+\item{selected_time_range}{Optional time filter: one two-element range, or
+a list of ranges, in the forms accepted by \code{flow_selected_time_range} in
+\code{\link[=add_flowmap]{add_flowmap()}}. Use \code{list()} to clear the time filter. \code{NULL} (the
+default) leaves the current time filter unchanged. On a map object, the
+layer must have a \code{flow_time_column}, and number ranges that look like
+seconds give the same warning as in \code{\link[=add_flowmap]{add_flowmap()}}.}
 }
 \value{
-The modified map proxy.
+The modified map proxy or map object.
 }
 \description{
 Updates the filter state of a flowmap layer, including selected locations

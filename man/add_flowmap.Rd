@@ -45,7 +45,14 @@ add_flowmap(
   flow_spotlight_mode = c("spotlight", "grayscale", "brighten"),
   visibility = c("visible", "none"),
   before_id = NULL,
-  slot = NULL
+  slot = NULL,
+  flow_overlap = c("accumulate", "non-accumulating"),
+  flow_location_label_props = NULL,
+  flow_wrap_longitude = FALSE,
+  flow_scale_lock = NULL,
+  flow_scale_domains = NULL,
+  flow_location_label_column = NULL,
+  flow_projection = c("map", "globe")
 )
 }
 \arguments{
@@ -137,7 +144,23 @@ thickness and color scales use only the currently selected time range
 
 \item{flow_time_column}{Optional column name in \code{flows} for time data.}
 
-\item{flow_selected_time_range}{Optional vector of two dates (or strings) for initial time filtering.}
+\item{flow_selected_time_range}{Optional initial time filter. Supply one
+range as a two-element vector, or several separate ranges as a list of
+two-element vectors, for example
+\code{list(as.Date(c("2026-11-09", "2026-11-10")), as.Date(c("2026-11-14", "2026-11-15")))}.
+Each range includes its start and excludes its end, so selecting one
+whole day needs that day and the next day. Ranges may be \code{Date},
+\code{POSIXct}, ISO 8601 strings (\code{"2026-11-09"}, \code{"2026-11-09T08:00:00Z"}),
+or whole numbers. Numbers are compared with numeric flow times in the
+same units; with \code{Date}, \code{POSIXct} or string flow times, they are
+milliseconds since 1970-01-01 UTC. The browser stores times as whole
+milliseconds, so numeric flow times and ranges must be whole numbers.
+The browser reads a date alone, or a date-time with \code{Z} or an offset, as
+an absolute time, and a date-time without either in the viewer's local
+time, as it does for string times in \code{flows}; both ends of a range must
+be of the same kind. Requires \code{flow_time_column}. Several
+ranges use a mapgl patch to the bundled FlowmapGL; upstream FlowmapGL
+supports one range.}
 
 \item{flow_selected_locations}{Optional vector of location IDs to select.}
 
@@ -185,6 +208,64 @@ Defaults to \code{"spotlight"}.}
 \item{before_id}{Optional map layer ID to render before.}
 
 \item{slot}{Optional Mapbox Standard slot.}
+
+\item{flow_overlap}{How overlapping flow lines combine on the GPU.
+\code{"accumulate"} (the default, and the previous behavior) lets each
+overlapping line darken or brighten the result further.
+\code{"non-accumulating"} draws overlaps at a single line's intensity. This is
+separate from \code{flow_blend}, which blends the whole flow canvas with the
+basemap through CSS. On standalone overlays, \code{"non-accumulating"} needs a
+matching CSS blend, so it replaces \code{flow_blend} (with a warning if
+\code{flow_blend} was set explicitly). Flowmaps on one map share a canvas, so
+they must all use the same \code{flow_overlap}; non-accumulating flowmaps must
+also share \code{flow_dark_mode}, and none of them can use \code{before_id} or
+\code{slot} when there are several.}
+
+\item{flow_location_label_props}{Optional named list styling the location
+labels. Supported fields: \code{size}, \code{color}, \code{font_family},
+\code{outline_color}, \code{outline_width}, \code{background}, \code{background_color},
+\code{background_padding} (4 numbers), \code{collision_enabled}, \code{max_width},
+\code{word_break}, \code{line_height}, \code{size_scale}, \code{text_anchor}
+(\code{"start"}, \code{"middle"}, \code{"end"}), \code{alignment_baseline} (\code{"top"},
+\code{"center"}, \code{"bottom"}), \code{angle}, and \code{pixel_offset}
+(2 numbers). The equivalent deck.gl TextLayer names (\code{getSize},
+\code{getColor}, \code{fontFamily}, \code{getBackgroundColor}, \code{collisionEnabled}, ...)
+are also accepted. Colors accept hex strings (\code{"#rgb"}, \code{"#rrggbb"},
+\code{"#rrggbbaa"}), R color names such as \code{"white"}, CSS \code{rgb()}/\code{rgba()}
+strings with comma-separated 0-255 channels and an optional alpha
+(\code{"rgba(255, 0, 0, 0.5)"} or \verb{50\%}), or 3/4-element RGB(A) byte vectors
+(0-255).
+JavaScript callbacks, such as a custom \code{getText}, are not supported; use
+\code{flow_location_label_column} to change the label text.}
+
+\item{flow_wrap_longitude}{If \code{TRUE}, flat-map flows crossing the
+antimeridian take the shorter route. Defaults to \code{FALSE} to preserve
+previous rendering; globe flows follow great circles regardless.}
+
+\item{flow_scale_lock}{Whether to lock the flow-thickness and
+location-circle scales so they stop rescaling as the view, time filter or
+location filter changes. \code{NULL} (the default) locks only when
+\code{flow_scale_domains} is supplied. \code{TRUE} without \code{flow_scale_domains}
+freezes the scales at their values when the map first draws. \code{FALSE} with
+\code{flow_scale_domains} keeps the domains ready: \code{\link[=add_flowmap_legend]{add_flowmap_legend()}}'s
+lock button, or \code{set_flowmap_settings(..., "scaleLock", TRUE)}, then
+locks to them.}
+
+\item{flow_scale_domains}{Optional fixed scale limits. A named list with
+\code{flow_magnitude} (flow-thickness scale) and/or \code{location_totals}
+(location-circle scale), each a numeric \code{c(min, max)}. While locked, only
+the scales named here are fixed; a scale left out keeps rescaling.}
+
+\item{flow_location_label_column}{Optional column in \code{locations} to use
+for location labels instead of \code{name}. Rows with a missing or empty value
+fall back to \code{name}, then \code{id}. Tooltips and popups keep using \code{name};
+clusters are named after the label column.}
+
+\item{flow_projection}{\code{"map"} (the default) draws flows on the flat map.
+\code{"globe"} is experimental: it draws flows with deck.gl's GlobeView and
+needs a map created with \code{projection = "globe"}. It cannot be combined
+with \code{before_id} or \code{slot}. Check the alignment with the basemap visually
+before you rely on it.}
 }
 \value{
 The modified map object with the flowmap layer added.
@@ -206,7 +287,10 @@ Flow scale domains have separate spatial and temporal controls.
 the current viewport; \code{FALSE} keeps the scale tied to the broader map extent.
 For temporal flowmaps, \code{flow_temporal_scale_domain = "selected"} rescales
 within the selected time-control interval, while \code{"all"} keeps the scale
-comparable across the full time extent.
+comparable across the full time extent. A scale lock (\code{flow_scale_lock},
+\code{flow_scale_domains}) takes precedence over both for every locked scale:
+with fixed domains, only the scales named in \code{flow_scale_domains} are
+locked.
 }
 \examples{
 # Create a flowmap centered on Montréal using the bundled datasets
