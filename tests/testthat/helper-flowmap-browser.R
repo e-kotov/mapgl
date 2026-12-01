@@ -32,7 +32,7 @@ flowmap_browser <- function(map, env = parent.frame()) {
   }
   b$Page$navigate(paste0("file://", path))
   ready <- wait_for(
-    "return !!(m && m._deckgl && m._mapglFlowmapLayers?.[0]?.state?.layersData);"
+    "return !!(m && m.loaded() && m._deckgl && m._mapglFlowmapLayers?.[0]?.state?.layersData);"
   )
   if (!ready) stop("FlowmapGL did not initialize in Chromium.")
   list(js = js, wait_for = wait_for)

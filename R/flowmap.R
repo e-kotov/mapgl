@@ -58,7 +58,10 @@ flowmap_color_schemes <- function() {
 #'   separate from `flow_blend`, which blends the whole flow canvas with the
 #'   basemap through CSS. On standalone overlays, `"non-accumulating"` needs a
 #'   matching CSS blend, so it replaces `flow_blend` (with a warning if
-#'   `flow_blend` was set explicitly).
+#'   `flow_blend` was set explicitly). Flowmaps on one map share a canvas, so
+#'   they must all use the same `flow_overlap`; non-accumulating flowmaps must
+#'   also share `flow_dark_mode`, and none of them can use `before_id` or
+#'   `slot` when there are several.
 #' @param flow_fade_amount Controls how much lower-magnitude flows fade compared to higher ones. Range: 0-100.
 #' @param flow_highlight_color Color used for FlowmapGL's hover highlight.
 #'   When `flow_hover_to_spotlight = TRUE`, hovering spotlights locations and
@@ -77,7 +80,9 @@ flowmap_color_schemes <- function() {
 #'   `getColor`, `fontFamily`, `getBackgroundColor`, `collisionEnabled`, ...)
 #'   are also accepted. Colors accept hex strings (`"#rgb"`, `"#rrggbb"`,
 #'   `"#rrggbbaa"`), R color names such as `"white"`, CSS `rgb()`/`rgba()`
-#'   strings, or 3/4-element RGB(A) byte vectors (0-255).
+#'   strings with comma-separated 0-255 channels and an optional alpha
+#'   (`"rgba(255, 0, 0, 0.5)"` or `50%`), or 3/4-element RGB(A) byte vectors
+#'   (0-255).
 #'   JavaScript callbacks, such as a custom `getText`, are not supported; use
 #'   `flow_location_label_column` to change the label text.
 #' @param flow_location_labels_min_zoom Optional zoom level below which location
@@ -112,11 +117,14 @@ flowmap_color_schemes <- function() {
 #'   Each range includes its start and excludes its end, so selecting one
 #'   whole day needs that day and the next day. Ranges may be `Date`,
 #'   `POSIXct`, ISO 8601 strings (`"2026-11-09"`, `"2026-11-09T08:00:00Z"`),
-#'   or numbers. Numbers are compared with numeric flow times in the same
-#'   units; with `Date`, `POSIXct` or string flow times, they are milliseconds
-#'   since 1970-01-01 UTC. The browser reads ISO date-times without `Z` or an
-#'   offset in the viewer's local time, as it does for string times in
-#'   `flows`. Requires `flow_time_column`. Several
+#'   or whole numbers. Numbers are compared with numeric flow times in the
+#'   same units; with `Date`, `POSIXct` or string flow times, they are
+#'   milliseconds since 1970-01-01 UTC. The browser stores times as whole
+#'   milliseconds, so numeric flow times and ranges must be whole numbers.
+#'   The browser reads a date alone, or a date-time with `Z` or an offset, as
+#'   an absolute time, and a date-time without either in the viewer's local
+#'   time, as it does for string times in `flows`; both ends of a range must
+#'   be of the same kind. Requires `flow_time_column`. Several
 #'   ranges use a mapgl patch to the bundled FlowmapGL; upstream FlowmapGL
 #'   supports one range.
 #' @param flow_selected_locations Optional vector of location IDs to select.
@@ -169,7 +177,8 @@ flowmap_color_schemes <- function() {
 #'   the scales named here are fixed; a scale left out keeps rescaling.
 #' @param flow_location_label_column Optional column in `locations` to use
 #'   for location labels instead of `name`. Rows with a missing or empty value
-#'   fall back to `name`, then `id`.
+#'   fall back to `name`, then `id`. Tooltips and popups keep using `name`;
+#'   clusters are named after the label column.
 #' @param flow_projection `"map"` (the default) draws flows on the flat map.
 #'   `"globe"` is experimental: it draws flows with deck.gl's GlobeView and
 #'   needs a map created with `projection = "globe"`. It cannot be combined
@@ -439,6 +448,14 @@ add_flowmap <- function(
       rlang::abort("A single map cannot mix flat and globe FlowmapGL views.")
     }
   }
+  flowmap_check_shared_canvas(
+    map$x$flowmaps,
+    list(
+      blendingMode = flow_blending_mode,
+      darkMode = flow_dark_mode,
+      interleaved = !is.null(before_id) || !is.null(slot)
+    )
+  )
   if (identical(flow_projection, "globe")) {
     if (!identical(map$x$projection, "globe")) {
       rlang::abort("`flow_projection = 'globe'` requires a map with `projection = 'globe'`.")
@@ -749,6 +766,22 @@ set_flowmap_settings <- function(map, id, name, value) {
   setting <- flowmap_normalize_setting(name, value)
   if (identical(setting$name, "locationLabelColumn") && !is.null(setting$value)) {
     flowmap_check_label_column(map, id, setting$value)
+  }
+  if (setting$name %in% c("blendingMode", "darkMode") && length(map$x$flowmaps) > 1L) {
+    target <- Filter(function(layer) identical(layer$id, id), map$x$flowmaps)
+    if (length(target)) {
+      layer <- target[[1L]]
+      next_settings <- layer$settings
+      next_settings[setting$name] <- list(setting$value)
+      flowmap_check_shared_canvas(
+        Filter(function(other) !identical(other$id, id), map$x$flowmaps),
+        list(
+          blendingMode = next_settings$blendingMode %||% "normal",
+          darkMode = isTRUE(next_settings$darkMode),
+          interleaved = !is.null(layer$beforeId) || !is.null(layer$slot)
+        )
+      )
+    }
   }
   settings <- stats::setNames(list(setting$value), setting$name)
 
@@ -1065,6 +1098,46 @@ flowmap_normalize_scale_domains <- function(value, arg = "flow_scale_domains") {
   value
 }
 
+# All flowmaps on a map share one Deck canvas (or, if any uses `before_id` or
+# `slot`, one interleaved overlay). Non-accumulating rendering sets that
+# canvas's clear effect and CSS blend from its dark mode and needs the
+# standalone canvas, so it cannot be mixed with other overlap modes, dark
+# modes, or interleaved flowmaps on the same map.
+flowmap_check_shared_canvas <- function(existing, new) {
+  layers <- c(
+    lapply(existing, function(layer) list(
+      blendingMode = layer$settings$blendingMode %||% "normal",
+      darkMode = isTRUE(layer$settings$darkMode),
+      interleaved = !is.null(layer$beforeId) || !is.null(layer$slot)
+    )),
+    list(new)
+  )
+  if (length(layers) < 2L) return(invisible(TRUE))
+  modes <- vapply(layers, function(x) x$blendingMode, character(1))
+  if (length(unique(modes)) > 1L) {
+    rlang::abort(paste0(
+      "Flowmaps on one map share a canvas, so they must use the same ",
+      "`flow_overlap`."
+    ))
+  }
+  if (identical(modes[[1L]], "non-accumulating")) {
+    dark <- vapply(layers, function(x) isTRUE(x$darkMode), logical(1))
+    if (length(unique(dark)) > 1L) {
+      rlang::abort(paste0(
+        "Non-accumulating flowmaps on one map share a canvas, so they must ",
+        "use the same `flow_dark_mode`."
+      ))
+    }
+    if (any(vapply(layers, function(x) isTRUE(x$interleaved), logical(1)))) {
+      rlang::abort(paste0(
+        "Non-accumulating flowmaps need the standalone canvas, so no flowmap ",
+        "on the same map can use `before_id` or `slot`."
+      ))
+    }
+  }
+  invisible(TRUE)
+}
+
 flowmap_overlap_to_blending_mode <- function(value) {
   if (identical(value, "non-accumulating")) "non-accumulating" else "normal"
 }
@@ -1118,6 +1191,63 @@ flowmap_parse_iso_time <- function(x) {
   }, numeric(1))
 }
 
+# TRUE for ISO date-times without `Z` or an offset, which browsers read in
+# the viewer's local time. Dates alone are read as UTC.
+flowmap_is_local_time <- function(x) {
+  grepl("[T ]\\d{2}:\\d{2}", x) & !grepl("(Z|[+-]\\d{2}:?\\d{2})$", x)
+}
+
+# Browser dates are whole milliseconds within +/- 8.64e15 ms of the epoch.
+flowmap_check_js_milliseconds <- function(x, arg) {
+  x <- x[is.finite(x)]
+  if (any(x != round(x))) {
+    rlang::abort(paste0(
+      "`", arg, "` numbers must be whole: the browser stores times as whole ",
+      "milliseconds, so fractions would be dropped."
+    ))
+  }
+  if (any(abs(x) > 8.64e15)) {
+    rlang::abort(paste0(
+      "`", arg, "` numbers must lie within +/- 8.64e15, the browser's date range."
+    ))
+  }
+  invisible(TRUE)
+}
+
+# ISO 8601 UTC strings with exact milliseconds when any value has a fraction
+# (format("%OS3") can truncate 0.25 to 0.249), and whole seconds otherwise.
+flowmap_format_utc_time <- function(seconds) {
+  ms <- round(seconds * 1000)
+  whole <- floor(ms / 1000)
+  base <- format(
+    as.POSIXct(whole, origin = "1970-01-01", tz = "UTC"),
+    "%Y-%m-%dT%H:%M:%S", tz = "UTC"
+  )
+  out <- if (any(ms %% 1000 != 0, na.rm = TRUE)) {
+    paste0(base, ".", sprintf("%03d", as.integer(ms - whole * 1000)), "Z")
+  } else {
+    paste0(base, "Z")
+  }
+  out[is.na(seconds)] <- NA_character_
+  out
+}
+
+# Flow times reach the browser as JavaScript dates. POSIXct with fractional
+# seconds is sent as exact millisecond strings (the widget's JSON would round
+# them to whole seconds); numbers must be whole milliseconds.
+flowmap_normalize_flow_times <- function(time, time_column) {
+  arg <- paste0("flows$", time_column)
+  if (inherits(time, "POSIXt")) {
+    seconds <- as.numeric(as.POSIXct(time))
+    if (any(seconds %% 1 != 0, na.rm = TRUE)) {
+      return(flowmap_format_utc_time(seconds))
+    }
+  } else if (is.numeric(time) && !inherits(time, "Date")) {
+    flowmap_check_js_milliseconds(time, arg)
+  }
+  time
+}
+
 # Validate one time range and return it in the form sent to the browser.
 flowmap_normalize_time_range <- function(range, arg, numeric_times = NA) {
   if (length(range) != 2L || anyNA(range) ||
@@ -1135,10 +1265,8 @@ flowmap_normalize_time_range <- function(range, arg, numeric_times = NA) {
     out <- format(range, "%Y-%m-%d")
     ordered <- as.numeric(range)
   } else if (inherits(range, "POSIXt")) {
-    range <- as.POSIXct(range)
-    ordered <- as.numeric(range)
-    digits <- if (any(ordered %% 1 != 0)) "%OS3" else "%S"
-    out <- format(range, paste0("%Y-%m-%dT%H:%M:", digits, "Z"), tz = "UTC")
+    ordered <- as.numeric(as.POSIXct(range))
+    out <- flowmap_format_utc_time(ordered)
   } else if (is.character(range)) {
     out <- range
     ordered <- flowmap_parse_iso_time(range)
@@ -1148,9 +1276,20 @@ flowmap_normalize_time_range <- function(range, arg, numeric_times = NA) {
         "\"2026-11-09\" or \"2026-11-09T08:00:00Z\"."
       ))
     }
+    # Browsers read a date alone, or a date-time with `Z` or an offset, as an
+    # absolute time, but a date-time without a zone as the viewer's local
+    # time. R cannot know that local time, so both ends must be of one kind.
+    local <- flowmap_is_local_time(range)
+    if (local[[1L]] != local[[2L]]) {
+      rlang::abort(paste0(
+        "`", arg, "` mixes a local date-time (no `Z` or offset) with a date or ",
+        "a date-time that has a zone. Use the same kind for both ends."
+      ))
+    }
   } else {
     out <- as.numeric(range)
     ordered <- out
+    flowmap_check_js_milliseconds(ordered, arg)
     # Against Date, POSIXct or string flow times, JavaScript compares numbers
     # as milliseconds. Values below 1e11 ms fall before March 1973 and are
     # most likely seconds. Numeric flow times may use any shared unit.
@@ -1850,7 +1989,7 @@ flowmap_flows_to_df <- function(flows, time_column = NULL) {
         "' not found in `flows`."
       ))
     }
-    flows$time <- flows[[time_column]]
+    flows$time <- flowmap_normalize_flow_times(flows[[time_column]], time_column)
   }
 
   flows$origin <- as.character(flows$origin)

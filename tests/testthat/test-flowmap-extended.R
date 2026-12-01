@@ -74,8 +74,12 @@ test_that("FlowmapGL time ranges accept ISO date-times and normalize R times", {
   expect_identical(make(same_day)$selectedTimeRange, same_day)
   expect_identical(make(list(same_day))$selectedTimeRanges[[1]], same_day)
   expect_identical(
-    make(c("2026-11-09 08:00", "2026-11-09T08:00:30.5+00:00"))$selectedTimeRange,
-    c("2026-11-09 08:00", "2026-11-09T08:00:30.5+00:00")
+    make(c("2026-11-09 08:00", "2026-11-09T08:00:30.5"))$selectedTimeRange,
+    c("2026-11-09 08:00", "2026-11-09T08:00:30.5")
+  )
+  expect_identical(
+    make(c("2026-11-09T07:00Z", "2026-11-09T08:00:30.5+00:00"))$selectedTimeRange,
+    c("2026-11-09T07:00Z", "2026-11-09T08:00:30.5+00:00")
   )
   # +02:00 is two hours earlier in UTC than the same clock time in Z.
   expect_error(make(c("2026-11-09T09:00:00+02:00", "2026-11-09T08:00:00Z")), NA)
@@ -274,4 +278,60 @@ test_that("FlowmapGL globe is an explicit opt-in without a view ID", {
     add_flowmap("p", locations, flows, flow_blend = FALSE) |>
     add_circle_layer(id = "pts", source = pts)
   expect_identical(plain$x$flowmaps[[1]]$beforeId, "pts")
+})
+
+test_that("FlowmapGL time values match what the browser can represent", {
+  locations <- data.frame(id = c("a", "b"), lat = c(0, 1), lon = c(0, 1))
+  t0 <- as.POSIXct("2026-11-09 08:00:00", tz = "UTC")
+  make <- function(time, range = NULL) {
+    flows <- data.frame(origin = "a", dest = "b", count = 1)
+    flows$time <- time
+    add_flowmap(maplibre(projection = "mercator"), "x", locations, flows,
+                flow_time_column = "time", flow_selected_time_range = range)
+  }
+  # Fractional POSIXct flow times keep exact milliseconds, like the range.
+  m <- make(t0 + 0.25, t0 + c(0.24, 0.26))
+  expect_identical(m$x$flowmaps[[1]]$data$flows$time, "2026-11-09T08:00:00.250Z")
+  expect_identical(m$x$flowmaps[[1]]$settings$selectedTimeRange,
+                   c("2026-11-09T08:00:00.240Z", "2026-11-09T08:00:00.260Z"))
+  # Whole-second POSIXct is left to the widget's JSON, as before.
+  expect_s3_class(make(t0)$x$flowmaps[[1]]$data$flows$time, "POSIXct")
+  # Browser dates are whole milliseconds within +/- 8.64e15.
+  expect_error(make(0.5), "whole")
+  expect_error(make(1, c(0.24, 0.26)), "whole")
+  expect_error(make(1, c(0, 9e15)), "8.64e15")
+  expect_no_error(make(7, c(0, 9)))
+
+  # A local date-time (no zone) and an absolute time cannot share a range.
+  expect_error(make(t0, c("2026-11-09T08:00:00Z", "2026-11-09T08:30:00")), "mixes a local")
+  expect_error(make(t0, c("2026-11-09", "2026-11-09T18:00")), "mixes a local")
+  expect_no_error(make(t0, c("2026-11-09T08:00", "2026-11-09T09:00")))
+  expect_no_error(make(t0, c("2026-11-09", "2026-11-10T00:00:00+01:00")))
+})
+
+test_that("Flowmaps on one map must agree on the shared canvas", {
+  locations <- data.frame(id = c("a", "b"), lat = c(0, 1), lon = c(0, 1))
+  flows <- data.frame(origin = "a", dest = "b", count = 1)
+  base <- maplibre(projection = "mercator") |> add_flowmap("a", locations, flows)
+  expect_error(add_flowmap(base, "b", locations, flows, flow_overlap = "non-accumulating"),
+               "same `flow_overlap`")
+  non_acc <- add_flowmap(maplibre(projection = "mercator"), "a", locations, flows,
+                         flow_overlap = "non-accumulating", flow_dark_mode = FALSE)
+  expect_error(add_flowmap(non_acc, "b", locations, flows,
+                           flow_overlap = "non-accumulating", flow_dark_mode = TRUE),
+               "same `flow_dark_mode`")
+  expect_error(suppressWarnings(add_flowmap(non_acc, "b", locations, flows,
+                                            flow_overlap = "non-accumulating",
+                                            flow_dark_mode = FALSE, before_id = "x")),
+               "before_id")
+  both <- add_flowmap(non_acc, "b", locations, flows,
+                      flow_overlap = "non-accumulating", flow_dark_mode = FALSE)
+  expect_length(both$x$flowmaps, 2)
+  expect_error(set_flowmap_settings(both, "b", "overlap", "accumulate"), "same `flow_overlap`")
+  expect_error(set_flowmap_settings(both, "b", "darkMode", TRUE), "same `flow_dark_mode`")
+  # One flowmap alone may still change mode or use before_id.
+  expect_no_error(set_flowmap_settings(non_acc, "a", "overlap", "accumulate"))
+  expect_no_error(add_flowmap(maplibre(projection = "mercator"), "a", locations, flows,
+                              flow_overlap = "non-accumulating", before_id = "x"))
+  expect_no_error(add_flowmap(base, "b", locations, flows, before_id = "x"))
 })

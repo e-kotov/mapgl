@@ -151,11 +151,14 @@ two-element vectors, for example
 Each range includes its start and excludes its end, so selecting one
 whole day needs that day and the next day. Ranges may be \code{Date},
 \code{POSIXct}, ISO 8601 strings (\code{"2026-11-09"}, \code{"2026-11-09T08:00:00Z"}),
-or numbers. Numbers are compared with numeric flow times in the same
-units; with \code{Date}, \code{POSIXct} or string flow times, they are milliseconds
-since 1970-01-01 UTC. The browser reads ISO date-times without \code{Z} or an
-offset in the viewer's local time, as it does for string times in
-\code{flows}. Requires \code{flow_time_column}. Several
+or whole numbers. Numbers are compared with numeric flow times in the
+same units; with \code{Date}, \code{POSIXct} or string flow times, they are
+milliseconds since 1970-01-01 UTC. The browser stores times as whole
+milliseconds, so numeric flow times and ranges must be whole numbers.
+The browser reads a date alone, or a date-time with \code{Z} or an offset, as
+an absolute time, and a date-time without either in the viewer's local
+time, as it does for string times in \code{flows}; both ends of a range must
+be of the same kind. Requires \code{flow_time_column}. Several
 ranges use a mapgl patch to the bundled FlowmapGL; upstream FlowmapGL
 supports one range.}
 
@@ -213,7 +216,10 @@ overlapping line darken or brighten the result further.
 separate from \code{flow_blend}, which blends the whole flow canvas with the
 basemap through CSS. On standalone overlays, \code{"non-accumulating"} needs a
 matching CSS blend, so it replaces \code{flow_blend} (with a warning if
-\code{flow_blend} was set explicitly).}
+\code{flow_blend} was set explicitly). Flowmaps on one map share a canvas, so
+they must all use the same \code{flow_overlap}; non-accumulating flowmaps must
+also share \code{flow_dark_mode}, and none of them can use \code{before_id} or
+\code{slot} when there are several.}
 
 \item{flow_location_label_props}{Optional named list styling the location
 labels. Supported fields: \code{size}, \code{color}, \code{font_family},
@@ -226,7 +232,9 @@ labels. Supported fields: \code{size}, \code{color}, \code{font_family},
 \code{getColor}, \code{fontFamily}, \code{getBackgroundColor}, \code{collisionEnabled}, ...)
 are also accepted. Colors accept hex strings (\code{"#rgb"}, \code{"#rrggbb"},
 \code{"#rrggbbaa"}), R color names such as \code{"white"}, CSS \code{rgb()}/\code{rgba()}
-strings, or 3/4-element RGB(A) byte vectors (0-255).
+strings with comma-separated 0-255 channels and an optional alpha
+(\code{"rgba(255, 0, 0, 0.5)"} or \verb{50\%}), or 3/4-element RGB(A) byte vectors
+(0-255).
 JavaScript callbacks, such as a custom \code{getText}, are not supported; use
 \code{flow_location_label_column} to change the label text.}
 
@@ -250,7 +258,8 @@ the scales named here are fixed; a scale left out keeps rescaling.}
 
 \item{flow_location_label_column}{Optional column in \code{locations} to use
 for location labels instead of \code{name}. Rows with a missing or empty value
-fall back to \code{name}, then \code{id}.}
+fall back to \code{name}, then \code{id}. Tooltips and popups keep using \code{name};
+clusters are named after the label column.}
 
 \item{flow_projection}{\code{"map"} (the default) draws flows on the flat map.
 \code{"globe"} is experimental: it draws flows with deck.gl's GlobeView and
